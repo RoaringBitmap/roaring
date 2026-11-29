@@ -2084,7 +2084,7 @@ func (rb *Bitmap) AddRange(rangeStart, rangeEnd uint64) {
 // The function uses 64-bit parameters even though a Bitmap stores 32-bit values because it is allowed and meaningful to use [0,uint64(0x100000000)) as a range
 // while uint64(0x100000000) cannot be represented as a 32-bit value.
 func (rb *Bitmap) RemoveRange(rangeStart, rangeEnd uint64) {
-	if rangeStart >= rangeEnd {
+	if rangeStart >= rangeEnd || rangeStart > MaxUint32 {
 		return
 	}
 	if rangeEnd-1 > MaxUint32 {

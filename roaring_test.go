@@ -624,6 +624,28 @@ func TestRoaringRangeEnd(t *testing.T) {
 
 	r.RemoveRange(0, 0x100000000)
 	assert.EqualValues(t, 0, r.GetCardinality())
+
+	r.Add(MaxUint32)
+	r.RemoveRange(MaxUint32, 0x100000000)
+	assert.EqualValues(t, 0, r.GetCardinality())
+}
+
+func TestRemoveRangeOutsideDomain(t *testing.T) {
+	const limit = uint64(1) << 32
+	for _, tt := range []struct {
+		name       string
+		start, end uint64
+	}{
+		{"start at limit", limit, limit + 1},
+		{"start above limit", limit + 1, limit + 7},
+		{"very large end", limit + 7, math.MaxUint64},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rb := BitmapOf(0, 1, 7, MaxUint32)
+			rb.RemoveRange(tt.start, tt.end)
+			assert.Equal(t, []uint32{0, 1, 7, MaxUint32}, rb.ToArray())
+		})
+	}
 }
 
 func TestMaxPanic(t *testing.T) {
