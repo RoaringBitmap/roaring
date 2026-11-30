@@ -1279,29 +1279,28 @@ func (bc *bitmapContainer) uPrevSetBit(i uint) int {
 	return -1
 }
 
-// reference the java implementation
-// https://github.com/RoaringBitmap/RoaringBitmap/blob/master/src/main/java/org/roaringbitmap/BitmapContainer.java#L875-L892
+// numberOfRuns counts run starts: set bits whose preceding bit is clear.
+// Blocks of 8 zero words are skipped: OR-ing 8 words is cheaper than
+// counting them and, unlike a per-word check, adds no unpredictable branch.
 func (bc *bitmapContainer) numberOfRuns() int {
 	if bc.cardinality == 0 {
 		return 0
 	}
 
-	var numRuns uint64
-	nextWord := bc.bitmap[0]
-
-	for i := 0; i < len(bc.bitmap)-1; i++ {
-		word := nextWord
-		nextWord = bc.bitmap[i+1]
-		numRuns += uint64(bits.OnesCount64((^word)&(word<<1))) + ((word >> 63) &^ nextWord)
+	numRuns := 0
+	var carry uint64 // highest bit of the previous word
+	for i := 0; i < len(bc.bitmap); i += 8 {
+		b := bc.bitmap[i : i+8 : i+8]
+		if b[0]|b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7] == 0 {
+			carry = 0
+			continue
+		}
+		for _, word := range b {
+			numRuns += bits.OnesCount64(word &^ (word<<1 | carry))
+			carry = word >> 63
+		}
 	}
-
-	word := nextWord
-	numRuns += uint64(bits.OnesCount64((^word) & (word << 1)))
-	if (word & 0x8000000000000000) != 0 {
-		numRuns++
-	}
-
-	return int(numRuns)
+	return numRuns
 }
 
 // convert to run or array *if needed*

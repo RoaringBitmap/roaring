@@ -733,3 +733,32 @@ func TestBitmapContainerFillLeastSignificant16bitsVector(t *testing.T) {
 		}
 	}
 }
+
+func TestBitmapContainerNumberOfRunsBruteForce(t *testing.T) {
+	r := rand.New(rand.NewSource(2))
+	for iter := 0; iter < 2000; iter++ {
+		bc := newBitmapContainer()
+		for k := r.Intn(200); k > 0; k-- {
+			s := r.Intn(65536)
+			e := min(s+1+r.Intn(700), 65536)
+			setBitmapRange(bc.bitmap, s, e)
+		}
+		if iter%3 == 0 {
+			for i := r.Intn(1024); i < 1024; i += 1 + r.Intn(40) {
+				bc.bitmap[i] = r.Uint64()
+			}
+		}
+		bc.computeCardinality()
+
+		want := 0
+		prev := false
+		for i := 0; i < 65536; i++ {
+			cur := bc.contains(uint16(i))
+			if cur && !prev {
+				want++
+			}
+			prev = cur
+		}
+		require.Equal(t, want, bc.numberOfRuns(), "iter %d", iter)
+	}
+}
