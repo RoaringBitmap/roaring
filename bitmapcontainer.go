@@ -3,6 +3,7 @@ package roaring
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/bits"
 	"unsafe"
 )
@@ -1283,6 +1284,12 @@ func (bc *bitmapContainer) uPrevSetBit(i uint) int {
 // Blocks of 8 zero words are skipped: OR-ing 8 words is cheaper than
 // counting them and, unlike a per-word check, adds no unpredictable branch.
 func (bc *bitmapContainer) numberOfRuns() int {
+	return bc.numberOfRunsUpTo(math.MaxInt)
+}
+
+// numberOfRunsUpTo is numberOfRuns, but may stop counting and return
+// a partial count once it exceeds limit.
+func (bc *bitmapContainer) numberOfRunsUpTo(limit int) int {
 	if bc.cardinality == 0 {
 		return 0
 	}
@@ -1299,20 +1306,26 @@ func (bc *bitmapContainer) numberOfRuns() int {
 			numRuns += bits.OnesCount64(word &^ (word<<1 | carry))
 			carry = word >> 63
 		}
+		if numRuns > limit {
+			return numRuns
+		}
 	}
 	return numRuns
 }
 
 // convert to run or array *if needed*
 func (bc *bitmapContainer) toEfficientContainer() container {
-	numRuns := bc.numberOfRuns()
-
-	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
 	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
 	card := bc.getCardinality()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
+	minSize := minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer)
 
-	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
+	// with more than minSize/perIntervalRc16Size runs a run container can't be
+	// smaller, so the exact count is not needed (dense bitmaps have many runs)
+	numRuns := bc.numberOfRunsUpTo(minSize / perIntervalRc16Size)
+	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
+
+	if sizeAsRunContainer < minSize {
 		return newRunContainer16FromBitmapContainerRuns(bc, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
