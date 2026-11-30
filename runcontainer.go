@@ -284,6 +284,30 @@ func newRunContainer16FromArray(arr *arrayContainer) *runContainer16 {
 	return rc
 }
 
+// newRunContainer16FromArrayRuns is a faster newRunContainer16FromArray
+// for arrays known to be sorted and deduplicated, with numRuns == arr.numberOfRuns().
+func newRunContainer16FromArrayRuns(arr *arrayContainer, numRuns int) *runContainer16 {
+	rc := &runContainer16{}
+	if numRuns == 0 {
+		return rc
+	}
+	rc.iv = make([]interval16, numRuns)
+
+	k := 0
+	start := arr.content[0]
+	prev := start
+	for _, cur := range arr.content[1:] {
+		if cur != prev+1 {
+			rc.iv[k] = interval16{start: start, length: prev - start}
+			k++
+			start = cur
+		}
+		prev = cur
+	}
+	rc.iv[k] = interval16{start: start, length: prev - start}
+	return rc
+}
+
 // set adds the integers in vals to the set. Vals
 // must be sorted in increasing order; if not, you should set
 // alreadySorted to false, and we will sort them in place for you.

@@ -1320,7 +1320,7 @@ func (ac *arrayContainer) toEfficientContainer() container {
 	card := ac.getCardinality()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
 	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
-		return newRunContainer16FromArray(ac)
+		return newRunContainer16FromArrayRuns(ac, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
 		return ac
