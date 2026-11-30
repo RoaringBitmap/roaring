@@ -1314,7 +1314,7 @@ func (bc *bitmapContainer) toEfficientContainer() container {
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
 
 	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
-		return newRunContainer16FromBitmapContainer(bc)
+		return newRunContainer16FromBitmapContainerRuns(bc, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
 		return bc.toArrayContainer()

@@ -203,8 +203,13 @@ func newRunContainer16FromVals(alreadySorted bool, vals ...uint16) *runContainer
 // somewhat efficiently. For reference, see the Java
 // https://github.com/RoaringBitmap/RoaringBitmap/blob/master/src/main/java/org/roaringbitmap/RunContainer.java#L145-L192
 func newRunContainer16FromBitmapContainer(bc *bitmapContainer) *runContainer16 {
+	return newRunContainer16FromBitmapContainerRuns(bc, bc.numberOfRuns())
+}
+
+// newRunContainer16FromBitmapContainerRuns is newRunContainer16FromBitmapContainer
+// for callers which already know nbrRuns == bc.numberOfRuns().
+func newRunContainer16FromBitmapContainerRuns(bc *bitmapContainer, nbrRuns int) *runContainer16 {
 	rc := &runContainer16{}
-	nbrRuns := bc.numberOfRuns()
 	if nbrRuns == 0 {
 		return rc
 	}
