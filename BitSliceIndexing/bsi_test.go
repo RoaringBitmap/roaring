@@ -726,11 +726,6 @@ func TestCompareValueAndMinMaxSignedBoundaryCarries(t *testing.T) {
 			require.Equal(t, 64+step, bsi.BitCount())
 
 			for _, v := range values {
-				// CompareValue mishandles columns whose sign differs from the
-				// query (e.g. EQ -5 also matches 5) regardless of carries, so
-				// that is left to a separate fix: restrict to same-sign columns.
-				sameSign := func(x int64) bool { return (x < 0) == (v < 0) }
-				foundSet := filterByValue(bsi, sameSign)
 				for _, tc := range []struct {
 					op   Operation
 					keep func(int64) bool
@@ -741,17 +736,16 @@ func TestCompareValueAndMinMaxSignedBoundaryCarries(t *testing.T) {
 					{GT, func(x int64) bool { return x > v }},
 					{GE, func(x int64) bool { return x >= v }},
 				} {
-					expected := filterByValue(bsi, func(x int64) bool { return sameSign(x) && tc.keep(x) })
-					actual := bsi.CompareValue(0, tc.op, v, 0, foundSet)
+					expected := filterByValue(bsi, tc.keep)
+					actual := bsi.CompareValue(0, tc.op, v, 0, nil)
 					if !actual.Equals(expected) {
 						t.Fatalf("CompareValue(op %v, %d) = %v, want %v", tc.op, v, actual.ToArray(), expected.ToArray())
 					}
 				}
 			}
-			for _, r := range [][2]int64{{Min64BitSigned, -1}, {Min64BitSigned + 1, -2}, {0, Max64BitSigned}, {1, Max64BitSigned - 1}} {
-				sameSign := func(x int64) bool { return (x < 0) == (r[0] < 0) }
-				expected := filterByValue(bsi, func(x int64) bool { return sameSign(x) && x >= r[0] && x <= r[1] })
-				actual := bsi.CompareValue(0, RANGE, r[0], r[1], filterByValue(bsi, sameSign))
+			for _, r := range [][2]int64{{-1, 1}, {Min64BitSigned, -1}, {Min64BitSigned + 1, -2}, {0, Max64BitSigned}, {1, Max64BitSigned - 1}, {Min64BitSigned, Max64BitSigned}} {
+				expected := filterByValue(bsi, func(x int64) bool { return x >= r[0] && x <= r[1] })
+				actual := bsi.CompareValue(0, RANGE, r[0], r[1], nil)
 				if !actual.Equals(expected) {
 					t.Fatalf("CompareValue(RANGE, %d, %d) = %v, want %v", r[0], r[1], actual.ToArray(), expected.ToArray())
 				}
@@ -836,5 +830,108 @@ func TestMinMaxMixedSign(t *testing.T) {
 	for _, parallelism := range []int{0, 1, 3} {
 		assert.Equal(t, int64(0), zeroAndNegatives.MinMax(parallelism, MAX, nil))
 		assert.Equal(t, int64(-46), zeroAndNegatives.MinMax(parallelism, MIN, nil))
+	}
+}
+
+// TestCompareValueSignedDifferential checks every CompareValue operation
+// against GetValue on mixed-sign data, including values whose sign differs
+// from the query (EQ -5 used to match 5) and the int64 extremes.
+func TestCompareValueSignedDifferential(t *testing.T) {
+	rg := rand.New(rand.NewSource(7))
+	extremes := []int64{Min64BitSigned, Min64BitSigned + 1, -7, -5, -1, 0, 1, 5, 7, Max64BitSigned - 1, Max64BitSigned}
+	randomValue := func() int64 {
+		switch rg.Intn(3) {
+		case 0:
+			return extremes[rg.Intn(len(extremes))]
+		case 1:
+			return rg.Int63n(41) - 20
+		default:
+			return int64(rg.Uint64())
+		}
+	}
+
+	bsi := NewDefaultBSI()
+	for i, v := range extremes {
+		bsi.SetValue(uint64(i), v)
+	}
+	for i := len(extremes); i < 400; i++ {
+		bsi.SetValue(uint64(i*5), randomValue())
+	}
+	require.Equal(t, 64, bsi.BitCount())
+
+	queries := append([]int64{}, extremes...)
+	for i := 0; i < 40; i++ {
+		queries = append(queries, randomValue())
+	}
+	ops := []struct {
+		op   Operation
+		keep func(x, v int64) bool
+	}{
+		{LT, func(x, v int64) bool { return x < v }},
+		{LE, func(x, v int64) bool { return x <= v }},
+		{EQ, func(x, v int64) bool { return x == v }},
+		{GE, func(x, v int64) bool { return x >= v }},
+		{GT, func(x, v int64) bool { return x > v }},
+	}
+	for _, v := range queries {
+		for _, tc := range ops {
+			expected := filterByValue(bsi, func(x int64) bool { return tc.keep(x, v) })
+			for _, parallelism := range []int{1, 4} {
+				actual := bsi.CompareValue(parallelism, tc.op, v, 0, nil)
+				if !actual.Equals(expected) {
+					t.Fatalf("CompareValue(op %v, %d) = %v, want %v", tc.op, v, actual.ToArray(), expected.ToArray())
+				}
+			}
+		}
+	}
+	for i := 0; i < 200; i++ {
+		lo, hi := queries[rg.Intn(len(queries))], queries[rg.Intn(len(queries))]
+		expected := filterByValue(bsi, func(x int64) bool { return x >= lo && x <= hi })
+		actual := bsi.CompareValue(0, RANGE, lo, hi, nil)
+		if !actual.Equals(expected) {
+			t.Fatalf("CompareValue(RANGE, %d, %d) = %v, want %v", lo, hi, actual.ToArray(), expected.ToArray())
+		}
+	}
+}
+
+// TestCompareValueNarrowDifferential checks CompareValue on BSIs narrower
+// than 64 planes (non-negative values only) with queries outside their range.
+func TestCompareValueNarrowDifferential(t *testing.T) {
+	rg := rand.New(rand.NewSource(11))
+	for _, maxValue := range []int64{1, 100, 1 << 20, 1<<40 + 3} {
+		bsi := NewBSI(maxValue, 0)
+		require.Less(t, bsi.BitCount(), 64)
+		for i := 0; i < 300; i++ {
+			bsi.SetValue(uint64(i*3), rg.Int63n(maxValue+1))
+		}
+		queries := []int64{Min64BitSigned, -1, 0, 1, maxValue - 1, maxValue, maxValue + 1, 2 * maxValue, Max64BitSigned}
+		for i := 0; i < 20; i++ {
+			queries = append(queries, rg.Int63n(maxValue+1))
+		}
+		for _, v := range queries {
+			for _, tc := range []struct {
+				op   Operation
+				keep func(x int64) bool
+			}{
+				{LT, func(x int64) bool { return x < v }},
+				{LE, func(x int64) bool { return x <= v }},
+				{EQ, func(x int64) bool { return x == v }},
+				{GE, func(x int64) bool { return x >= v }},
+				{GT, func(x int64) bool { return x > v }},
+			} {
+				expected := filterByValue(bsi, tc.keep)
+				actual := bsi.CompareValue(0, tc.op, v, 0, nil)
+				if !actual.Equals(expected) {
+					t.Fatalf("max %d: CompareValue(op %v, %d) = %v, want %v", maxValue, tc.op, v, actual.ToArray(), expected.ToArray())
+				}
+			}
+			for _, hi := range queries {
+				expected := filterByValue(bsi, func(x int64) bool { return x >= v && x <= hi })
+				actual := bsi.CompareValue(0, RANGE, v, hi, nil)
+				if !actual.Equals(expected) {
+					t.Fatalf("max %d: CompareValue(RANGE, %d, %d) = %v, want %v", maxValue, v, hi, actual.ToArray(), expected.ToArray())
+				}
+			}
+		}
 	}
 }
