@@ -1136,8 +1136,11 @@ func (b *BSI) SumBigValues(foundSet *Bitmap) (sum *big.Int, count uint64) {
 	count = foundSet.GetCardinality()
 	var cardinalities []uint64
 	// Intersections touch containers, even when the selected IDs are sparse.
+	// Bound the container count by the cardinality and by the span of 16-bit
+	// keys; both are cheap, unlike walking the containers with Stats().
 	parallelism := runtime.GOMAXPROCS(0)
-	if parallelism > 1 && uint64(len(b.bA))*foundSet.Stats().Containers >= 256 {
+	if parallelism > 1 && count > 0 &&
+		uint64(len(b.bA))*min(count, foundSet.Maximum()>>16-foundSet.Minimum()>>16+1) >= 256 {
 		workers := parallelism
 		if workers > len(b.bA) {
 			workers = len(b.bA)

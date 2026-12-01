@@ -1017,6 +1017,8 @@ func TestSumBigValues(t *testing.T) {
 	}
 }
 
+// TestSumBigValuesParallel forces the parallel path of SumBigValues. It
+// changes GOMAXPROCS, a process-wide setting, so it must not use t.Parallel.
 func TestSumBigValuesParallel(t *testing.T) {
 	previous := runtime.GOMAXPROCS(2)
 	defer runtime.GOMAXPROCS(previous)
