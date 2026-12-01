@@ -733,3 +733,67 @@ func TestBitmapContainerFillLeastSignificant16bitsVector(t *testing.T) {
 		}
 	}
 }
+
+func TestBitmapContainerNumberOfRunsBruteForce(t *testing.T) {
+	r := rand.New(rand.NewSource(2))
+	for iter := 0; iter < 2000; iter++ {
+		bc := newBitmapContainer()
+		for k := r.Intn(200); k > 0; k-- {
+			s := r.Intn(65536)
+			e := min(s+1+r.Intn(700), 65536)
+			setBitmapRange(bc.bitmap, s, e)
+		}
+		if iter%3 == 0 {
+			for i := r.Intn(1024); i < 1024; i += 1 + r.Intn(40) {
+				bc.bitmap[i] = r.Uint64()
+			}
+		}
+		bc.computeCardinality()
+
+		want := 0
+		prev := false
+		for i := 0; i < 65536; i++ {
+			cur := bc.contains(uint16(i))
+			if cur && !prev {
+				want++
+			}
+			prev = cur
+		}
+		require.Equal(t, want, bc.numberOfRuns(), "iter %d", iter)
+	}
+}
+
+func TestBitmapContainerToEfficientContainerChoice(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	for iter := 0; iter < 3000; iter++ {
+		// nruns non-overlapping runs: run counts and cardinalities around
+		// the run/bitmap/array thresholds (~2048 runs, 4096 values)
+		bc := newBitmapContainer()
+		nruns := 1 + r.Intn(5000)
+		step := 65536 / nruns
+		maxLen := 1 + r.Intn(step)
+		for k := 0; k < nruns; k++ {
+			l := max(min(1+r.Intn(maxLen), step-1), 1)
+			s := k*step + r.Intn(step-l+1)
+			setBitmapRange(bc.bitmap, s, s+l)
+		}
+		bc.computeCardinality()
+
+		numRuns := bc.numberOfRuns()
+		card := bc.getCardinality()
+		want := bitmapContype
+		switch {
+		case runContainer16SerializedSizeInBytes(numRuns) < min(bitmapContainerSizeInBytes(), arrayContainerSizeInBytes(card)):
+			want = run16Contype
+		case card <= arrayDefaultMaxSize:
+			want = arrayContype
+		}
+
+		c := bc.toEfficientContainer()
+		require.Equal(t, want, c.containerType(), "iter %d: runs %d card %d", iter, numRuns, card)
+		require.Equal(t, card, c.getCardinality(), "iter %d", iter)
+		if rc, ok := c.(*runContainer16); ok {
+			require.Len(t, rc.iv, numRuns, "iter %d", iter)
+		}
+	}
+}

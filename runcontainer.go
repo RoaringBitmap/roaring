@@ -203,8 +203,13 @@ func newRunContainer16FromVals(alreadySorted bool, vals ...uint16) *runContainer
 // somewhat efficiently. For reference, see the Java
 // https://github.com/RoaringBitmap/RoaringBitmap/blob/master/src/main/java/org/roaringbitmap/RunContainer.java#L145-L192
 func newRunContainer16FromBitmapContainer(bc *bitmapContainer) *runContainer16 {
+	return newRunContainer16FromBitmapContainerRuns(bc, bc.numberOfRuns())
+}
+
+// newRunContainer16FromBitmapContainerRuns is newRunContainer16FromBitmapContainer
+// for callers which already know nbrRuns == bc.numberOfRuns().
+func newRunContainer16FromBitmapContainerRuns(bc *bitmapContainer, nbrRuns int) *runContainer16 {
 	rc := &runContainer16{}
-	nbrRuns := bc.numberOfRuns()
 	if nbrRuns == 0 {
 		return rc
 	}
@@ -281,6 +286,30 @@ func newRunContainer16FromArray(arr *arrayContainer) *runContainer16 {
 		ah.storeIval(ah.runstart, ah.runlen)
 	}
 	rc.iv = ah.m
+	return rc
+}
+
+// newRunContainer16FromArrayRuns is a faster newRunContainer16FromArray
+// for arrays known to be sorted and deduplicated, with numRuns == arr.numberOfRuns().
+func newRunContainer16FromArrayRuns(arr *arrayContainer, numRuns int) *runContainer16 {
+	rc := &runContainer16{}
+	if numRuns == 0 {
+		return rc
+	}
+	rc.iv = make([]interval16, numRuns)
+
+	k := 0
+	start := arr.content[0]
+	prev := start
+	for _, cur := range arr.content[1:] {
+		if cur != prev+1 {
+			rc.iv[k] = interval16{start: start, length: prev - start}
+			k++
+			start = cur
+		}
+		prev = cur
+	}
+	rc.iv[k] = interval16{start: start, length: prev - start}
 	return rc
 }
 
