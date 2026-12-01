@@ -336,150 +336,68 @@ func compareValue(e *task, batch []uint32, resultsChan chan *roaring.Bitmap, wg 
 		resultsChan <- results
 		return
 	}
-	//The following code solves the problem of inaccurate results returned by the function when bsi is not set to max or the value of compare exceeds max
-	// Carry planes above bit 63 are ignored, as in GetValue.
+	// Carry planes above bit 63 are ignored, as in GetValue. A BSI with 64
+	// planes stores two's complement values; a narrower one only holds
+	// non-negative values (CompareValue has already clamped negative bounds).
 	bitCount := e.bsi.valueBitCount()
-	var x int
+	signed := bitCount == 64
+	top := bitCount
+	if n := bits.Len64(uint64(e.valueOrStart)); n > top {
+		top = n
+	}
 	if e.op == RANGE {
-		//If the operation is range and the number of bits in end is greater than the length of ba, then x is set to the number of bits in end
-		if bits.Len64(uint64(e.end)) > bitCount {
-			x = bits.Len64(uint64(e.end))
-		} else {
-			x = bitCount
-		}
-	} else {
-		//If the operation is not range and the number of value bits is greater than the length of ba, then x is set to the number of value bits
-		if bits.Len64(uint64(e.valueOrStart)) > bitCount {
-			x = bits.Len64(uint64(e.valueOrStart))
-		} else {
-			x = bitCount
+		if n := bits.Len64(uint64(e.end)); n > top {
+			top = n
 		}
 	}
-	startIsNegative := x == 64 && uint64(e.valueOrStart)&(1<<uint64(x-1)) > 0
-	endIsNegative := x == 64 && uint64(e.end)&(1<<uint64(x-1)) > 0
 
-	for i := 0; i < len(batch); i++ {
-		cID := batch[i]
-		eq1, eq2 := true, true
-		lt1, lt2, gt1 := false, false, false
-		j := x - 1
-		isNegative := false
-		if x == 64 {
-			if j < e.bsi.BitCount() {
-				isNegative = e.bsi.bA[j].Contains(cID)
-			}
-			j--
-		}
-		compStartValue := e.valueOrStart
-		compEndValue := e.end
-		if isNegative != startIsNegative {
-			compStartValue = ^e.valueOrStart + 1
-		}
-		if isNegative != endIsNegative {
-			compEndValue = ^e.end + 1
-		}
-		for ; j >= 0; j-- {
-			var sliceContainsBit bool
-			//The value of j may be larger than the length of ba, so the following judgment has been added
-			if e.bsi.BitCount() <= j {
-				sliceContainsBit = false
-			} else {
-				sliceContainsBit = e.bsi.bA[j].Contains(cID)
-			}
-			if uint64(compStartValue)&(1<<uint64(j)) > 0 {
-				// BIT in value is SET
-				if !sliceContainsBit {
-					if eq1 {
-						if (e.op == GT || e.op == GE || e.op == RANGE) && startIsNegative && !isNegative {
-							gt1 = true
-						}
-						if e.op == LT || e.op == LE {
-							if !startIsNegative || (startIsNegative == isNegative) {
-								lt1 = true
-							}
-						}
-						eq1 = false
-						break
-					}
-				}
-			} else {
-				// BIT in value is CLEAR
-				if sliceContainsBit {
-					if eq1 {
-						if (e.op == LT || e.op == LE) && isNegative && !startIsNegative {
-							lt1 = true
-						}
-						if e.op == GT || e.op == GE || e.op == RANGE {
-							if startIsNegative || (startIsNegative == isNegative) {
-								gt1 = true
-							}
-						}
-						eq1 = false
-						if e.op != RANGE {
-							break
-						}
-					}
-				}
-			}
-
-			if e.op == RANGE && uint64(compEndValue)&(1<<uint64(j)) > 0 {
-				// BIT in value is SET
-				if !sliceContainsBit {
-					if eq2 {
-						if !endIsNegative || (endIsNegative == isNegative) {
-							lt2 = true
-						}
-						eq2 = false
-						if startIsNegative && !endIsNegative {
-							break
-						}
-					}
-				}
-			} else if e.op == RANGE {
-				// BIT in value is CLEAR
-				if sliceContainsBit {
-					if eq2 {
-						if isNegative && !endIsNegative {
-							lt2 = true
-						}
-						eq2 = false
-						break
-					}
-				}
-			}
-		}
-
+	for _, cID := range batch {
+		var keep bool
 		switch e.op {
 		case LT:
-			if lt1 {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) < 0
 		case LE:
-			if lt1 || (eq1 && (!startIsNegative || (startIsNegative && isNegative))) {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) <= 0
 		case EQ:
-			if eq1 {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) == 0
 		case GE:
-			if gt1 || (eq1 && (startIsNegative || (!startIsNegative && !isNegative))) {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) >= 0
 		case GT:
-			if gt1 {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) > 0
 		case RANGE:
-			if (eq1 || gt1) && (eq2 || lt2) {
-				results.Add(cID)
-			}
+			keep = compareColumn(e.bsi, cID, e.valueOrStart, bitCount, top, signed) >= 0 &&
+				compareColumn(e.bsi, cID, e.end, bitCount, top, signed) <= 0
 		default:
 			panic(fmt.Sprintf("Unknown operation [%v]", e.op))
+		}
+		if keep {
+			results.Add(cID)
 		}
 	}
 
 	resultsChan <- results
+}
+
+// compareColumn compares the value of column cID with v, returning -1, 0 or 1.
+// It walks the planes from bit top-1 down and stops at the first bit where they
+// differ; planes at or above bitCount read as clear. When signed, the sign bit
+// (plane 63) is inverted on both sides, which makes the unsigned bit order
+// agree with the signed int64 order.
+func compareColumn(b *BSI, cID uint32, v int64, bitCount, top int, signed bool) int {
+	for j := top - 1; j >= 0; j-- {
+		colBit := j < bitCount && b.bA[j].Contains(cID)
+		valBit := uint64(v)&(uint64(1)<<uint(j)) != 0
+		if signed && j == 63 {
+			colBit, valBit = !colBit, !valBit
+		}
+		if colBit != valBit {
+			if colBit {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
 }
 
 // MinMax - Find minimum or maximum value. The parallelism argument is
