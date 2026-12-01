@@ -92,6 +92,13 @@ func (b *BSI) BitCount() int {
 	return len(b.bA)
 }
 
+// valueBitCount returns the number of bit planes that GetValue reads. Arithmetic
+// can carry into planes above bit 63, but values are int64, so those planes
+// never contribute to a value and queries must ignore them.
+func (b *BSI) valueBitCount() int {
+	return min(b.BitCount(), 64)
+}
+
 // SetValue sets a value for a given columnID.
 func (b *BSI) SetValue(columnID uint64, value int64) {
 
@@ -330,20 +337,22 @@ func compareValue(e *task, batch []uint32, resultsChan chan *roaring.Bitmap, wg 
 		return
 	}
 	//The following code solves the problem of inaccurate results returned by the function when bsi is not set to max or the value of compare exceeds max
+	// Carry planes above bit 63 are ignored, as in GetValue.
+	bitCount := e.bsi.valueBitCount()
 	var x int
 	if e.op == RANGE {
 		//If the operation is range and the number of bits in end is greater than the length of ba, then x is set to the number of bits in end
-		if bits.Len64(uint64(e.end)) > e.bsi.BitCount() {
+		if bits.Len64(uint64(e.end)) > bitCount {
 			x = bits.Len64(uint64(e.end))
 		} else {
-			x = e.bsi.BitCount()
+			x = bitCount
 		}
 	} else {
 		//If the operation is not range and the number of value bits is greater than the length of ba, then x is set to the number of value bits
-		if bits.Len64(uint64(e.valueOrStart)) > e.bsi.BitCount() {
+		if bits.Len64(uint64(e.valueOrStart)) > bitCount {
 			x = bits.Len64(uint64(e.valueOrStart))
 		} else {
-			x = e.bsi.BitCount()
+			x = bitCount
 		}
 	}
 	startIsNegative := x == 64 && uint64(e.valueOrStart)&(1<<uint64(x-1)) > 0
@@ -495,11 +504,13 @@ func (b *BSI) MinMax(parallelism int, op Operation, foundSet *roaring.Bitmap) in
 // A plane that would leave nothing is skipped, since every candidate then
 // agrees on that bit. One column survives, and only that one is decoded.
 func (b *BSI) minMaxByPlanes(op Operation, candidates *roaring.Bitmap) int64 {
-	j := b.BitCount() - 1
+	// Carry planes above bit 63 are ignored, as in GetValue.
+	bitCount := b.valueBitCount()
+	j := bitCount - 1
 	// The top plane is the sign bit only in a 64 bit wide BSI. A narrower
 	// one cannot represent a negative value, so every column is positive
 	// and the plain descent below is already correct.
-	if b.BitCount() == 64 {
+	if bitCount == 64 {
 		var signed *roaring.Bitmap
 		if op == MIN {
 			signed = roaring.And(candidates, b.bA[j])
@@ -709,7 +720,7 @@ func (b *BSI) BatchEqual(parallelism int, values []int64) *roaring.Bitmap {
 		return roaring.NewBitmap()
 	}
 
-	bitCount := b.BitCount()
+	bitCount := b.valueBitCount()
 
 	// Deduplicate, and drop values that cannot be represented in bitCount
 	// planes: GetValue can never observe such a value, so it matches no column.
