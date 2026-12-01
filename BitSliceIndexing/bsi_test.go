@@ -630,7 +630,10 @@ func TestBatchEqualCarry(t *testing.T) {
 	}
 }
 
-func TestBatchEqualSignedBoundaryCarries(t *testing.T) {
+// newSignedBoundaryCarryBSI returns a BSI holding values near both signed
+// limits, after applying the first steps operations of
+// SetValue (none), IncrementAll and Add, so that it spans 64+steps planes.
+func newSignedBoundaryCarryBSI(steps int) (*BSI, []int64) {
 	rg := rand.New(rand.NewSource(42))
 	bsi := NewDefaultBSI()
 	values := []int64{Min64BitSigned, Min64BitSigned + 1, -1, 0, 1, Max64BitSigned - 1, Max64BitSigned}
@@ -648,17 +651,36 @@ func TestBatchEqualSignedBoundaryCarries(t *testing.T) {
 		}
 		bsi.SetValue(uint64(i*3), value)
 	}
+	if steps >= 1 {
+		bsi.IncrementAll()
+	}
+	if steps >= 2 {
+		bsi.Add(bsi.Clone())
+	}
+	return bsi, values
+}
 
+// filterByValue returns the columns whose GetValue satisfies keep.
+func filterByValue(bsi *BSI, keep func(int64) bool) *roaring.Bitmap {
+	expected := roaring.NewBitmap()
+	iter := bsi.GetExistenceBitmap().Iterator()
+	for iter.HasNext() {
+		column := iter.Next()
+		value, exists := bsi.GetValue(uint64(column))
+		if exists && keep(value) {
+			expected.Add(column)
+		}
+	}
+	return expected
+}
+
+func TestBatchEqualSignedBoundaryCarries(t *testing.T) {
 	for step, operation := range []string{"SetValue", "IncrementAll", "Add"} {
 		t.Run(operation, func(t *testing.T) {
-			switch operation {
-			case "IncrementAll":
-				bsi.IncrementAll()
-			case "Add":
-				bsi.Add(bsi.Clone())
-			}
+			bsi, values := newSignedBoundaryCarryBSI(step)
 			require.Equal(t, 64+step, bsi.BitCount())
 
+			rg := rand.New(rand.NewSource(int64(step)))
 			queries := [][]int64{nil, {0}, {-1}, {Min64BitSigned}, {Max64BitSigned}, values}
 			present := make([]int64, 0, bsi.GetCardinality())
 			iter := bsi.GetExistenceBitmap().Iterator()
@@ -683,15 +705,7 @@ func TestBatchEqualSignedBoundaryCarries(t *testing.T) {
 				for _, value := range query {
 					want[value] = true
 				}
-				expected := roaring.NewBitmap()
-				iter := bsi.GetExistenceBitmap().Iterator()
-				for iter.HasNext() {
-					column := iter.Next()
-					value, exists := bsi.GetValue(uint64(column))
-					if exists && want[value] {
-						expected.Add(column)
-					}
-				}
+				expected := filterByValue(bsi, func(v int64) bool { return want[v] })
 				for _, parallelism := range []int{0, 1, 4} {
 					actual := bsi.BatchEqual(parallelism, query)
 					if !actual.Equals(expected) {
@@ -699,6 +713,59 @@ func TestBatchEqualSignedBoundaryCarries(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+// TestCompareValueAndMinMaxSignedBoundaryCarries checks that CompareValue and
+// MinMax agree with GetValue once arithmetic has carried into planes above 63.
+func TestCompareValueAndMinMaxSignedBoundaryCarries(t *testing.T) {
+	for step, operation := range []string{"SetValue", "IncrementAll", "Add"} {
+		t.Run(operation, func(t *testing.T) {
+			bsi, values := newSignedBoundaryCarryBSI(step)
+			require.Equal(t, 64+step, bsi.BitCount())
+
+			for _, v := range values {
+				// CompareValue mishandles columns whose sign differs from the
+				// query (e.g. EQ -5 also matches 5) regardless of carries, so
+				// that is left to a separate fix: restrict to same-sign columns.
+				sameSign := func(x int64) bool { return (x < 0) == (v < 0) }
+				foundSet := filterByValue(bsi, sameSign)
+				for _, tc := range []struct {
+					op   Operation
+					keep func(int64) bool
+				}{
+					{EQ, func(x int64) bool { return x == v }},
+					{LT, func(x int64) bool { return x < v }},
+					{LE, func(x int64) bool { return x <= v }},
+					{GT, func(x int64) bool { return x > v }},
+					{GE, func(x int64) bool { return x >= v }},
+				} {
+					expected := filterByValue(bsi, func(x int64) bool { return sameSign(x) && tc.keep(x) })
+					actual := bsi.CompareValue(0, tc.op, v, 0, foundSet)
+					if !actual.Equals(expected) {
+						t.Fatalf("CompareValue(op %v, %d) = %v, want %v", tc.op, v, actual.ToArray(), expected.ToArray())
+					}
+				}
+			}
+			for _, r := range [][2]int64{{Min64BitSigned, -1}, {Min64BitSigned + 1, -2}, {0, Max64BitSigned}, {1, Max64BitSigned - 1}} {
+				sameSign := func(x int64) bool { return (x < 0) == (r[0] < 0) }
+				expected := filterByValue(bsi, func(x int64) bool { return sameSign(x) && x >= r[0] && x <= r[1] })
+				actual := bsi.CompareValue(0, RANGE, r[0], r[1], filterByValue(bsi, sameSign))
+				if !actual.Equals(expected) {
+					t.Fatalf("CompareValue(RANGE, %d, %d) = %v, want %v", r[0], r[1], actual.ToArray(), expected.ToArray())
+				}
+			}
+
+			wantMin, wantMax := int64(Max64BitSigned), int64(Min64BitSigned)
+			iter := bsi.GetExistenceBitmap().Iterator()
+			for iter.HasNext() {
+				value, _ := bsi.GetValue(uint64(iter.Next()))
+				wantMin = min(wantMin, value)
+				wantMax = max(wantMax, value)
+			}
+			assert.Equal(t, wantMin, bsi.MinMax(0, MIN, nil))
+			assert.Equal(t, wantMax, bsi.MinMax(0, MAX, nil))
 		})
 	}
 }
