@@ -321,7 +321,7 @@ func TestBitmapContainerIAndNot(t *testing.T) {
 	for i := 0; i < arrayDefaultMaxSize-3; i++ {
 		rc = rc.iaddRange(i*3, i*3+1)
 	}
-	rc.iaddRange(math.MaxUint16-3, math.MaxUint16+1)
+	rc = rc.iaddRange(math.MaxUint16-3, math.MaxUint16+1)
 
 	bc = bc.iandNot(rc)
 
@@ -783,7 +783,8 @@ func TestBitmapContainerToEfficientContainerChoice(t *testing.T) {
 		card := bc.getCardinality()
 		want := bitmapContype
 		switch {
-		case runContainer16SerializedSizeInBytes(numRuns) < min(bitmapContainerSizeInBytes(), arrayContainerSizeInBytes(card)):
+		case numRuns <= maxRunsInRunContainer &&
+			runContainer16SerializedSizeInBytes(numRuns) < min(bitmapContainerSizeInBytes(), arrayContainerSizeInBytes(card)):
 			want = run16Contype
 		case card <= arrayDefaultMaxSize:
 			want = arrayContype

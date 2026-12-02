@@ -455,7 +455,7 @@ func hashTest(t *testing.T, N uint64) {
 			4:     {0: 3431046584319368119, 1: 8614077757284407143},
 			8:     {0: 10577784705589702583, 1: 11227064421971279799},
 			16:    {0: 13582283525559942071, 1: 8280698677262929847},
-			32:    {0: 15930731229079543980, 1: 14540819050448025772},
+			32:    {0: 15930731229079543980, 1: 8379075619665720492},
 			64:    {0: 15074197189812092501, 1: 8183429771446961749},
 			128:   {0: 16353918313334514501, 1: 8211290591646809413},
 			256:   {0: 17541269277318240901, 1: 15870350090812465285},
@@ -474,7 +474,7 @@ func hashTest(t *testing.T, N uint64) {
 			4:     {0: 4410347288001337270, 1: 8610110719330578755},
 			8:     {0: 8603373155648831414, 1: 2315836927982075848},
 			16:    {0: 16944482119189024652, 1: 4822482652523786870},
-			32:    {0: 6928244183881028666, 1: 10404343182114103400},
+			32:    {0: 6928244183881028666, 1: 17964257898188937832},
 			64:    {0: 3024916132362050707, 1: 18344738716466403161},
 			128:   {0: 3834944388080394183, 1: 11965577797857582925},
 			256:   {0: 12578054101381780383, 1: 6432236967053365413},
@@ -493,7 +493,7 @@ func hashTest(t *testing.T, N uint64) {
 			4:     {0: 2746848181595101094, 1: 8606425156353572383},
 			8:     {0: 16463913002427077937, 1: 4531009983748580157},
 			16:    {0: 5620696034248496124, 1: 1681598425519654588},
-			32:    {0: 14741226801656710698, 1: 15129443590117138858},
+			32:    {0: 14741226801656710698, 1: 12294437372374694826},
 			64:    {0: 6054465815016208075, 1: 17167720527236979867},
 			128:   {0: 16740558302224955231, 1: 6094338199568812847},
 			256:   {0: 16186283226139238340, 1: 9873750830371717112},
@@ -4294,16 +4294,19 @@ func TestValidateAcceptsRunContainersThatAreNotTheSmallestEncoding(t *testing.T)
 	assert.True(t, expected.Equals(deserialized))
 }
 
-func TestRunOptimizeRecoversSpaceAfterRemoveRange(t *testing.T) {
+func TestRemoveRangeDoesNotGrowRunsPastBitmapSize(t *testing.T) {
 	bm := New()
 	bm.AddRange(0, 65536)
 	for i := uint64(0); i < 65536; i += 2 {
-		bm.RemoveRange(i, i+1) // each remaining value becomes a run of length one
+		bm.RemoveRange(i, i+1) // each remaining value would be a run of length one
 	}
+	// A run container with 32768 runs would take about 128 KiB; once it
+	// passes 2047 runs it must become a bitmap container instead.
+	assert.False(t, bm.HasRunCompression())
+	assert.Less(t, bm.GetSerializedSizeInBytes(), uint64(8192+64))
+	assert.Equal(t, uint64(32768), bm.GetCardinality())
 	expected := bm.Clone()
-	before := bm.GetSerializedSizeInBytes()
 	bm.RunOptimize()
-	assert.Less(t, bm.GetSerializedSizeInBytes(), before/10)
 	assert.False(t, bm.HasRunCompression())
 	assert.True(t, expected.Equals(bm))
 	require.NoError(t, bm.Validate())
