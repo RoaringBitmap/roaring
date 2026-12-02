@@ -2142,16 +2142,19 @@ func TestRoaringArray64SortOrder(t *testing.T) {
 	})
 }
 
-func TestRunOptimizeRecoversSpaceAfterRemoveRange(t *testing.T) {
+func TestRemoveRangeDoesNotGrowRunsPastBitmapSize(t *testing.T) {
 	bm := New()
 	bm.AddRange(0, 65536)
 	for i := uint64(0); i < 65536; i += 2 {
-		bm.RemoveRange(i, i+1) // each remaining value becomes a run of length one
+		bm.RemoveRange(i, i+1) // each remaining value would be a run of length one
 	}
+	// A run container with 32768 runs would take about 128 KiB; once it
+	// passes 2047 runs it must become a bitmap container instead.
+	assert.False(t, bm.HasRunCompression())
+	assert.Less(t, bm.GetSerializedSizeInBytes(), uint64(8192+64))
+	assert.Equal(t, uint64(32768), bm.GetCardinality())
 	expected := bm.Clone()
-	before := bm.GetSerializedSizeInBytes()
 	bm.RunOptimize()
-	assert.Less(t, bm.GetSerializedSizeInBytes(), before/10)
 	assert.False(t, bm.HasRunCompression())
 	assert.True(t, expected.Equals(bm))
 }

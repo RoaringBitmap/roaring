@@ -73,6 +73,25 @@ var (
 	MaxIntervalsSum          = 2048
 )
 
+// maxRunsInRunContainer is the most runs a run container may hold. With
+// 2048 runs or more, a serialized run container (4 bytes per run plus 2
+// bytes) is larger than the 8192 bytes of a bitmap container's words, so
+// operations convert it to an array or a bitmap container instead. The other
+// Roaring implementations never produce such run containers either.
+const maxRunsInRunContainer = 2047
+
+// limitRuns returns rc if it has at most maxRunsInRunContainer runs, and
+// otherwise an equivalent array or bitmap container.
+func (rc *runContainer16) limitRuns() container {
+	if len(rc.iv) <= maxRunsInRunContainer {
+		return rc
+	}
+	if rc.getCardinality() <= arrayDefaultMaxSize {
+		return rc.toArrayContainer()
+	}
+	return newBitmapContainerFromRun(rc)
+}
+
 func newInterval16Range(start, last uint16) interval16 {
 	if last < start {
 		panic(fmt.Sprintf("last (%d) cannot be smaller than start (%d)", last, start))
@@ -2117,7 +2136,7 @@ func (rc *runContainer16) iaddRange(firstOfRange, endx int) container {
 		},
 	})
 	*rc = *rc.union(addme)
-	return rc
+	return rc.limitRuns()
 }
 
 // remove the values in the range [firstOfRange,endx)
@@ -2132,7 +2151,7 @@ func (rc *runContainer16) iremoveRange(firstOfRange, endx int) container {
 	}
 	x := newInterval16Range(uint16(firstOfRange), uint16(endx-1))
 	rc.isubtract(x)
-	return rc
+	return rc.limitRuns()
 }
 
 // not flip the values in the range [firstOfRange,endx)
@@ -2141,7 +2160,7 @@ func (rc *runContainer16) not(firstOfRange, endx int) container {
 		panic(fmt.Sprintf("invalid %v = endx > firstOfRange = %v", endx, firstOfRange))
 	}
 
-	return rc.Not(firstOfRange, endx)
+	return rc.Not(firstOfRange, endx).limitRuns()
 }
 
 // Not flips the values in the range [firstOfRange,endx).
@@ -2253,7 +2272,7 @@ func (rc *runContainer16) or(a container) container {
 	}
 	switch c := a.(type) {
 	case *runContainer16:
-		return rc.union(c)
+		return rc.union(c).limitRuns()
 	case *arrayContainer:
 		return rc.orArray(c)
 	case *bitmapContainer:
@@ -2788,7 +2807,7 @@ func (rc *runContainer16) toEfficientContainer() container {
 	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
 	card := rc.getCardinality()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
-	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
+	if len(rc.iv) <= maxRunsInRunContainer && sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
 		return rc
 	}
 	if card <= arrayDefaultMaxSize {
@@ -2802,7 +2821,7 @@ func (rc *runContainer16) toEfficientContainerFromCardinality(card int) containe
 	sizeAsRunContainer := rc.getSizeInBytes()
 	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
-	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
+	if len(rc.iv) <= maxRunsInRunContainer && sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
 		return rc
 	}
 	if card <= arrayDefaultMaxSize {

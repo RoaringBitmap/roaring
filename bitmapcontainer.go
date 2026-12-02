@@ -1325,7 +1325,7 @@ func (bc *bitmapContainer) toEfficientContainer() container {
 	numRuns := bc.numberOfRunsUpTo(minSize / perIntervalRc16Size)
 	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
 
-	if sizeAsRunContainer < minSize {
+	if numRuns <= maxRunsInRunContainer && sizeAsRunContainer < minSize {
 		return newRunContainer16FromBitmapContainerRuns(bc, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
