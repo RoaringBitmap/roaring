@@ -1,6 +1,7 @@
 package roaring64
 
 import (
+	"fmt"
 	"math/rand"
 	"testing"
 )
@@ -179,5 +180,25 @@ func BenchmarkOrAscendingParts(b *testing.B) {
 		for _, part := range parts {
 			union.Or(part)
 		}
+	}
+}
+
+// BenchmarkOrXorInterleaved merges bitmaps whose keys interleave, so every
+// source key must be inserted between two receiver keys.
+func BenchmarkOrXorInterleaved(b *testing.B) {
+	for _, n := range []int{1024, 16384} {
+		left, right := interleavedPair(n, false)
+		b.Run(fmt.Sprintf("Or/keys=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				left.Clone().Or(right)
+			}
+		})
+		b.Run(fmt.Sprintf("Xor/keys=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				left.Clone().Xor(right)
+			}
+		})
 	}
 }

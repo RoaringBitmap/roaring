@@ -2191,3 +2191,91 @@ func TestOrPartsInKeyOrder(t *testing.T) {
 	}
 	assert.True(t, got.Equals(want))
 }
+
+// interleavedPair returns two bitmaps whose high keys interleave (left holds
+// even keys, right odd ones) and, when overlap is set, also share every
+// fourth key, with low bits chosen so that some shared containers cancel to
+// empty under Xor and others survive.
+func interleavedPair(n int, overlap bool) (*Bitmap, *Bitmap) {
+	left := NewBitmap()
+	right := NewBitmap()
+	for i := 0; i < n; i++ {
+		left.Add(uint64(2*i)<<32 | 1)
+		right.Add(uint64(2*i+1)<<32 | 2)
+		if overlap && i%4 == 0 {
+			shared := uint64(4*n+i) << 32
+			left.Add(shared | 3)
+			right.Add(shared | 3)
+			if i%8 == 0 {
+				right.Add(shared | 4)
+			}
+		}
+	}
+	return left, right
+}
+
+func referenceOp(left, right *Bitmap, xor bool) *Bitmap {
+	in := map[uint64]int{}
+	for _, v := range left.ToArray() {
+		in[v]++
+	}
+	for _, v := range right.ToArray() {
+		in[v]++
+	}
+	want := NewBitmap()
+	for v, n := range in {
+		if !xor || n == 1 {
+			want.Add(v)
+		}
+	}
+	return want
+}
+
+// TestOrXorBulkMerge covers the single-pass merge that Or and Xor fall back
+// to once they meet a source-only key or (Xor) an aligned pair that cancels.
+func TestOrXorBulkMerge(t *testing.T) {
+	for _, n := range []int{1, 2, 63, 1000} {
+		for _, overlap := range []bool{false, true} {
+			for _, xor := range []bool{false, true} {
+				left, right := interleavedPair(n, overlap)
+				leftCopy, rightCopy := left.Clone(), right.Clone()
+				want := referenceOp(left, right, xor)
+				got := left.Clone()
+				if xor {
+					got.Xor(right)
+				} else {
+					got.Or(right)
+				}
+				assert.True(t, got.Equals(want), "n=%d overlap=%v xor=%v", n, overlap, xor)
+				assert.NoError(t, got.Validate())
+				assert.True(t, left.Equals(leftCopy))
+				assert.True(t, right.Equals(rightCopy))
+			}
+		}
+	}
+}
+
+// TestOrXorDoNotShareSourceContainers checks that a container copied from the
+// source for a key the receiver lacks is the receiver's own: mutating either
+// bitmap afterwards must not change the other.
+func TestOrXorDoNotShareSourceContainers(t *testing.T) {
+	for _, xor := range []bool{false, true} {
+		for _, cow := range []bool{false, true} {
+			receiver := BitmapOf(0, 2<<32)
+			source := BitmapOf(1<<32, 3<<32)
+			receiver.SetCopyOnWrite(cow)
+			source.SetCopyOnWrite(cow)
+			if xor {
+				receiver.Xor(source)
+			} else {
+				receiver.Or(source)
+			}
+			for _, hi := range []uint64{1, 3} { // interior and trailing keys
+				receiver.Add(hi<<32 | 5)
+				assert.False(t, source.Contains(hi<<32|5), "xor=%v cow=%v hi=%d", xor, cow, hi)
+				source.Add(hi<<32 | 6)
+				assert.False(t, receiver.Contains(hi<<32|6), "xor=%v cow=%v hi=%d", xor, cow, hi)
+			}
+		}
+	}
+}

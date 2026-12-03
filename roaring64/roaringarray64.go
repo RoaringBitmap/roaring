@@ -284,6 +284,97 @@ func (ra *roaringArray64) insertNewKeyValueAt(i int, key uint32, value *roaring.
 	ra.needCopyOnWrite[i] = false
 }
 
+// mergeBulk finishes an in-place union (xor == false) or symmetric difference
+// (xor == true) once the receiver's structure must change and continuing in
+// place would shift the aligned suffix once per changed key -- quadratic when
+// many keys are interleaved. It merges the two suffixes forward into fresh
+// slices in a single pass instead. It mirrors roaringArray.mergeBulk in the
+// root package.
+//
+// The change that triggers it is a source-only key that must be inserted, or
+// (xor only) an aligned pair that cancelled to an empty container. dst is the
+// write cursor: the prefix [0, dst) is already final and copied over unchanged.
+// left/right are the receiver/source scan positions; the caller advances them
+// past an already-consumed aligned-empty pair. For a union a source-only key is
+// always inserted, so dst == left; the xor caller may pass dst < left to drop
+// the emptied container.
+func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int, xor bool) {
+	length1 := ra.size()
+	length2 := other.size()
+
+	// First pass over the keys only: count the distinct keys of the two
+	// suffixes, the exact result size for a union and a tight upper bound for
+	// a xor, so the appends below never reallocate.
+	distinct := 0
+	l, r := left, right
+	for l < length1 && r < length2 {
+		if ra.keys[l] < other.keys[r] {
+			l++
+		} else if ra.keys[l] > other.keys[r] {
+			r++
+		} else {
+			l++
+			r++
+		}
+		distinct++
+	}
+	distinct += (length1 - l) + (length2 - r)
+	total := dst + distinct
+	keys := make([]uint32, dst, total)
+	containers := make([]*roaring.Bitmap, dst, total)
+	needCopyOnWrite := make([]bool, dst, total)
+	copy(keys, ra.keys[:dst])
+	copy(containers, ra.containers[:dst])
+	copy(needCopyOnWrite, ra.needCopyOnWrite[:dst])
+
+	for left < length1 && right < length2 {
+		s1 := ra.keys[left]
+		s2 := other.keys[right]
+		if s1 < s2 {
+			keys = append(keys, s1)
+			containers = append(containers, ra.containers[left])
+			needCopyOnWrite = append(needCopyOnWrite, ra.needCopyOnWrite[left])
+			left++
+		} else if s1 > s2 {
+			// An interior source-only key: always cloned, so that later
+			// receiver mutations cannot leak into the source.
+			keys = append(keys, s2)
+			containers = append(containers, other.containers[right].Clone())
+			needCopyOnWrite = append(needCopyOnWrite, false)
+			right++
+		} else {
+			var c *roaring.Bitmap
+			if xor {
+				c = roaring.Xor(ra.containers[left], other.containers[right])
+			} else {
+				c = ra.getWritableContainerAtIndex(left)
+				c.Or(other.containers[right])
+			}
+			// The union of two non-empty containers is never empty, so this
+			// only ever drops a container for xor.
+			if !c.IsEmpty() {
+				keys = append(keys, s1)
+				containers = append(containers, c)
+				needCopyOnWrite = append(needCopyOnWrite, false)
+			}
+			left++
+			right++
+		}
+	}
+	for ; left < length1; left++ {
+		keys = append(keys, ra.keys[left])
+		containers = append(containers, ra.containers[left])
+		needCopyOnWrite = append(needCopyOnWrite, ra.needCopyOnWrite[left])
+	}
+
+	ra.keys = keys
+	ra.containers = containers
+	ra.needCopyOnWrite = needCopyOnWrite
+	// The source keys left over are all past the receiver's last key: append
+	// them as Or and Xor do for their trailing suffix.
+	ra.appendCopyMany(*other, right, length2)
+}
+
 func (ra *roaringArray64) remove(key uint32) bool {
 	i := ra.binarySearch(0, int64(len(ra.keys)), key)
 	if i >= 0 { // if a new key

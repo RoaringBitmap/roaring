@@ -1482,6 +1482,27 @@ func BenchmarkOrAscendingParts(b *testing.B) {
 	}
 }
 
+// BenchmarkFastOrInterleaved unions bitmaps whose keys interleave with those
+// already in FastOr's running result, so each source key is an interior insert.
+func BenchmarkFastOrInterleaved(b *testing.B) {
+	for _, n := range []int{8, 64} {
+		parts := make([]*Bitmap, n)
+		for i := range parts {
+			part := NewBitmap()
+			for key := i; key < 65536; key += n {
+				part.Add(uint32(key)<<16 | uint32(i))
+			}
+			parts[i] = part
+		}
+		b.Run(fmt.Sprintf("parts=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				FastOr(parts...)
+			}
+		})
+	}
+}
+
 // bitmapOrBulkMergeTailAdjacentFixture builds a receiver holding keys
 // [0, 4093] plus 4095, unioned with the single source-only key 4094. The lone
 // insert lands just before the receiver's tail.
