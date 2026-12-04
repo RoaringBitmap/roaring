@@ -1828,25 +1828,57 @@ func (b *BSI) Clone() *BSI {
 
 // Add - In-place sum the contents of another BSI with this BSI, column wise.
 func (b *BSI) Add(other *BSI) {
-
-	b.eBM.Or(&other.eBM)
-	for i := 0; i < len(other.bA); i++ {
-		b.addDigit(&other.bA[i], i)
+	if other == b {
+		other = b.Clone()
 	}
+	b.eBM.Or(&other.eBM)
+	planes := make([]*Bitmap, len(other.bA))
+	for i := range other.bA {
+		planes[i] = &other.bA[i]
+	}
+	b.addPlanes(planes)
 }
 
-func (b *BSI) addDigit(foundSet *Bitmap, i int) {
-
-	if i >= b.BitCount()+1 || b.BitCount() == 0 {
-		b.bA = append(b.bA, Bitmap{})
+// addPlanes adds a two's complement value, given as bit planes whose last
+// plane is the sign, to every column of b. Both operands are sign-extended to
+// one plane more than the wider of the two, so the sum cannot overflow, and
+// the carry out of the sign plane is dropped.
+func (b *BSI) addPlanes(planes []*Bitmap) {
+	if len(planes) == 0 {
+		return
 	}
-	carry := And(&b.bA[i], foundSet)
-	b.bA[i].Xor(foundSet)
-	if !carry.IsEmpty() {
-		if i+1 >= b.BitCount() {
-			b.bA = append(b.bA, Bitmap{})
+	minLen := len(b.bA)
+	width := len(b.bA)
+	if len(planes) > width {
+		width = len(planes)
+	}
+	width++
+	for len(b.bA) < width {
+		b.bA = append(b.bA, Bitmap{})
+		if n := len(b.bA); n > 1 {
+			b.bA[n-1].Or(&b.bA[n-2])
 		}
-		b.addDigit(carry, i+1)
+	}
+	carry := NewBitmap()
+	for i := 0; i < width; i++ {
+		x := &b.bA[i]
+		y := planes[len(planes)-1]
+		if i < len(planes) {
+			y = planes[i]
+		}
+		xy := Xor(x, y)
+		nextCarry := And(x, y)
+		nextCarry.Or(And(carry, xy))
+		x.Xor(y)
+		x.Xor(carry)
+		carry = nextCarry
+	}
+	// Drop sign planes that only repeat the one below them.
+	if minLen < 2 {
+		minLen = 2
+	}
+	for n := len(b.bA); n > minLen && b.bA[n-1].Equals(&b.bA[n-2]); n-- {
+		b.bA = b.bA[:n-1]
 	}
 }
 
@@ -1893,7 +1925,7 @@ func (b *BSI) Increment(foundSet *Bitmap) {
 	if foundSet == nil {
 		foundSet = &b.eBM
 	}
-	b.addDigit(foundSet, 0)
+	b.addPlanes([]*Bitmap{foundSet, NewBitmap()})
 	b.eBM.Or(foundSet)
 }
 

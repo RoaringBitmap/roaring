@@ -576,6 +576,62 @@ func TestAdd(t *testing.T) {
 
 }
 
+func TestAddNegativeValues(t *testing.T) {
+	cases := []struct{ a, b int64 }{
+		{5, -3}, {-3, 5}, {1, -1}, {-1, -1}, {10, -20}, {-100, 1}, {0, -2}, {-7, 0},
+	}
+	for _, c := range cases {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(1, c.a)
+		other := NewDefaultBSI()
+		other.SetValue(1, c.b)
+		bsi.Add(other)
+		v, ok := bsi.GetValue(1)
+		assert.True(t, ok)
+		assert.Equal(t, c.a+c.b, v, "%d + %d", c.a, c.b)
+	}
+}
+
+func TestAddMixedSigns(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	bsi := NewDefaultBSI()
+	other := NewDefaultBSI()
+	want := map[uint64]int64{}
+	for i := 0; i < 200; i++ {
+		col := uint64(r.Intn(100))
+		v := r.Int63n(1<<20) - 1<<19
+		if i%2 == 0 {
+			bsi.SetValue(col, v)
+			want[col] = v
+		} else {
+			// columns may also be set only in other
+			other.SetValue(col+50, v)
+		}
+	}
+	for _, col := range other.GetExistenceBitmap().ToArray() {
+		v, _ := other.GetValue(col)
+		want[col] += v
+	}
+	bsi.Add(other)
+	assert.Equal(t, uint64(len(want)), bsi.GetCardinality())
+	for col, w := range want {
+		v, ok := bsi.GetValue(col)
+		assert.True(t, ok)
+		assert.Equal(t, w, v, "column %d", col)
+	}
+}
+
+func TestAddToItself(t *testing.T) {
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, -3)
+	bsi.SetValue(2, 4)
+	bsi.Add(bsi)
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(-6), v)
+	v, _ = bsi.GetValue(2)
+	assert.Equal(t, int64(8), v)
+}
+
 func TestBatchValueBig(t *testing.T) {
 	bsi := NewDefaultBSI()
 
@@ -618,6 +674,19 @@ func TestIncrementFromZero(t *testing.T) {
 	sum, cnt := bsi.Sum(bsi.GetExistenceBitmap())
 	assert.Equal(t, uint64(10), cnt)
 	assert.Equal(t, int64(10), sum)
+}
+
+func TestIncrementNegative(t *testing.T) {
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, -1)
+	bsi.SetValue(2, -2)
+	bsi.SetValue(3, 3)
+	bsi.IncrementAll()
+	for col, want := range map[uint64]int64{1: 0, 2: -1, 3: 4} {
+		v, ok := bsi.GetValue(col)
+		assert.True(t, ok)
+		assert.Equal(t, want, v, "column %d", col)
+	}
 }
 
 func TestTransposeWithCounts(t *testing.T) {
