@@ -544,6 +544,54 @@ func BenchmarkBSIClone(b *testing.B) {
 	}
 }
 
+func benchmarkBSIAddSetup(n int, bits uint, signed bool, seed int64) *BSI {
+	r := rand.New(rand.NewSource(seed))
+	bsi := NewDefaultBSI()
+	for i := 0; i < n; i++ {
+		v := r.Int63n(1 << bits)
+		if signed {
+			v -= 1 << (bits - 1)
+		}
+		bsi.SetValue(uint64(i), v)
+	}
+	return bsi
+}
+
+func BenchmarkBSIAdd(b *testing.B) {
+	cases := []struct {
+		name        string
+		bits, oBits uint
+		signed      bool
+		increment   bool
+	}{
+		{name: "same-width-signed", bits: 30, oBits: 30, signed: true},
+		{name: "same-width-unsigned", bits: 30, oBits: 30},
+		{name: "narrow-other", bits: 40, oBits: 8},
+		{name: "increment", bits: 30, increment: true},
+	}
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			base := benchmarkBSIAddSetup(100000, c.bits, c.signed, 1)
+			var other *BSI
+			if !c.increment {
+				other = benchmarkBSIAddSetup(100000, c.oBits, c.signed, 2)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				bsi := base.Clone()
+				b.StartTimer()
+				if c.increment {
+					bsi.IncrementAll()
+				} else {
+					bsi.Add(other)
+				}
+			}
+		})
+	}
+}
+
 func TestClone(t *testing.T) {
 	bsi := NewDefaultBSI()
 	// Setup values

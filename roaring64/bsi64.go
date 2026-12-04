@@ -1859,19 +1859,35 @@ func (b *BSI) addPlanes(planes []*Bitmap) {
 			b.bA[n-1].Or(&b.bA[n-2])
 		}
 	}
-	carry := NewBitmap()
+	// carry is nil when there is no carry into plane i. Otherwise it is a
+	// bitmap owned by this function, so it can be modified in place.
+	var carry *Bitmap
 	for i := 0; i < width; i++ {
-		x := &b.bA[i]
 		y := planes[len(planes)-1]
 		if i < len(planes) {
 			y = planes[i]
 		}
-		xy := Xor(x, y)
+		if carry == nil && y.IsEmpty() {
+			if i >= len(planes)-1 {
+				// y is the empty sign plane of a non-negative operand from
+				// here on, and there is no carry: no plane above i changes.
+				break
+			}
+			continue
+		}
+		x := &b.bA[i]
 		nextCarry := And(x, y)
-		nextCarry.Or(And(carry, xy))
-		x.Xor(y)
-		x.Xor(carry)
+		x.Xor(y) // x now holds x^y
+		if carry != nil {
+			x.Xor(carry) // x now holds the sum bit x^y^carry
+			// carry&(x^y) is carry&^(x^y^carry): reuse carry for it.
+			carry.AndNot(x)
+			nextCarry.Or(carry)
+		}
 		carry = nextCarry
+		if carry.IsEmpty() {
+			carry = nil
+		}
 	}
 	// Drop sign planes that only repeat the one below them.
 	if minLen < 2 {
