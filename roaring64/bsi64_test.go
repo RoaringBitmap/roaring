@@ -689,6 +689,50 @@ func TestIncrementNegative(t *testing.T) {
 	}
 }
 
+func TestEqualsDifferentWidths(t *testing.T) {
+	narrow := func(v int64) *BSI {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(1, v)
+		bsi.SetValue(2, 1)
+		return bsi
+	}
+	wide := func(v int64) *BSI {
+		bsi := NewBSI(1<<40, -(1 << 40))
+		bsi.SetValue(1, v)
+		bsi.SetValue(2, 1)
+		return bsi
+	}
+	for _, v := range []int64{-1, -2, -5, 0, 3, 5} {
+		n, w := narrow(v), wide(v)
+		assert.NotEqual(t, n.BitCount(), w.BitCount())
+		assert.True(t, n.Equals(w), "%d", v)
+		assert.True(t, w.Equals(n), "%d", v)
+	}
+
+	// Different values must not compare equal, even when the low planes of
+	// the narrower BSI match those of the wider one.
+	minusOne := narrow(-1) // planes 11
+	three := NewDefaultBSI()
+	three.SetValue(1, 4) // planes 0010
+	three.SetValue(1, 3) // planes 0011
+	three.SetValue(2, 1)
+	assert.Greater(t, three.BitCount(), minusOne.BitCount())
+	assert.False(t, minusOne.Equals(three))
+	assert.False(t, three.Equals(minusOne))
+	assert.False(t, wide(-1).Equals(wide(3)))
+
+	// A BSI with no planes holds only zeros.
+	noPlanes := &BSI{}
+	noPlanes.eBM.Add(1)
+	zero := NewDefaultBSI()
+	zero.SetValue(1, 0)
+	assert.True(t, noPlanes.Equals(zero))
+	assert.True(t, zero.Equals(noPlanes))
+	zero.SetValue(1, -1)
+	assert.False(t, noPlanes.Equals(zero))
+	assert.False(t, zero.Equals(noPlanes))
+}
+
 func TestTransposeWithCounts(t *testing.T) {
 	bsi := setup()
 	bsi.SetValue(101, 50)

@@ -1934,27 +1934,34 @@ func (b *BSI) IncrementAll() {
 	b.Increment(b.GetExistenceBitmap())
 }
 
-// Equals - Check for semantic equality of two BSIs.
+// Equals - Check for semantic equality of two BSIs: they have the same
+// columns, with the same values. Two BSIs of different widths are equal if
+// they hold the same values.
 func (b *BSI) Equals(other *BSI) bool {
 	if !b.eBM.Equals(&other.eBM) {
 		return false
 	}
+	// Compare the planes sign-extended to the wider of the two widths: past
+	// its top, a BSI's planes repeat its sign plane.
+	empty := NewBitmap()
 	for i := 0; i < len(b.bA) || i < len(other.bA); i++ {
-		if i >= len(b.bA) {
-			if !other.bA[i].IsEmpty() {
-				return false
-			}
-		} else if i >= len(other.bA) {
-			if !b.bA[i].IsEmpty() {
-				return false
-			}
-		} else {
-			if !b.bA[i].Equals(&other.bA[i]) {
-				return false
-			}
+		if !b.signExtendedPlane(i, empty).Equals(other.signExtendedPlane(i, empty)) {
+			return false
 		}
 	}
 	return true
+}
+
+// signExtendedPlane returns bit plane i of b. Past the top of b it returns
+// the sign plane, and it returns empty if b has no planes.
+func (b *BSI) signExtendedPlane(i int, empty *Bitmap) *Bitmap {
+	if len(b.bA) == 0 {
+		return empty
+	}
+	if i >= len(b.bA) {
+		i = len(b.bA) - 1
+	}
+	return &b.bA[i]
 }
 
 // GetSizeInBytes - the size in bytes of the data structure
