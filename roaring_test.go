@@ -4232,6 +4232,73 @@ func TestOrPartsInKeyOrder(t *testing.T) {
 	assert.True(t, FastOr(parts...).Equals(want))
 }
 
+// TestFastOrBulkMergeFixtures runs the Or bulk-merge fixtures through FastOr,
+// whose in-place lazyOR finishes with the same single-pass merge once it meets
+// a source-only key.
+func TestFastOrBulkMergeFixtures(t *testing.T) {
+	for name, fixture := range bitmapOrBulkMergeFixtureCases() {
+		t.Run(name, func(t *testing.T) {
+			left := fixture.lefts[0]
+			right := fixture.rights[0]
+			want := bitmapOrBulkMergeExpected(left, right)
+			// a third bitmap makes FastOr take the in-place lazyOR path
+			// with left|right as the receiver and the other variant's left
+			// as the source
+			other := fixture.lefts[1]
+			want.Or(other)
+			got := FastOr(left, right, other)
+			assert.True(t, got.Equals(want))
+			assert.NoError(t, got.Validate())
+			assert.Equal(t, want.GetCardinality(), got.GetCardinality())
+		})
+	}
+}
+
+// TestFastOrInterleavedParts unions many bitmaps whose keys interleave with
+// those already in the running result, mixing array, bitmap and run
+// containers, and checks FastOr against Or and the inputs' integrity.
+func TestFastOrInterleavedParts(t *testing.T) {
+	r := rand.New(rand.NewSource(2))
+	parts := make([]*Bitmap, 64)
+	want := NewBitmap()
+	for i := range parts {
+		part := NewBitmap()
+		for k := 0; k < 200; k++ {
+			key := uint32(r.Intn(4096))
+			switch r.Intn(3) {
+			case 0:
+				part.Add(key<<16 | uint32(r.Intn(1<<16)))
+			case 1:
+				start := uint64(key)<<16 | uint64(r.Intn(1<<15))
+				part.AddRange(start, start+uint64(1+r.Intn(1<<15)))
+			default:
+				for n := 0; n < 5000; n++ {
+					part.Add(key<<16 | uint32(r.Intn(1<<16)))
+				}
+			}
+		}
+		if i%2 == 0 {
+			part.RunOptimize()
+		}
+		parts[i] = part
+		want.Or(part)
+	}
+	snapshots := make([]*Bitmap, len(parts))
+	for i, part := range parts {
+		snapshots[i] = part.Clone()
+	}
+	got := FastOr(parts...)
+	assert.True(t, got.Equals(want))
+	assert.NoError(t, got.Validate())
+	// mutating the result must not leak into any input
+	for i := 0; i < 4096; i += 3 {
+		got.Add(uint32(i)<<16 | 12345)
+	}
+	for i, part := range parts {
+		assert.True(t, part.Equals(snapshots[i]), "input %d changed", i)
+	}
+}
+
 func TestBitmapOrBulkMergeCopyOnWriteOwnership(t *testing.T) {
 	fixture := bitmapOrBulkMergeInterleavedFixture(64, true)
 	left := fixture.lefts[0]
