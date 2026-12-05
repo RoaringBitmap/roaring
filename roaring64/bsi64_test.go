@@ -737,6 +737,66 @@ func TestIncrementNegative(t *testing.T) {
 	}
 }
 
+// Column IDs in different roaring64 high halves make the carry bitmap hold
+// a key that the value plane does not.
+func TestAddAcrossHighKeys(t *testing.T) {
+	const hi = uint64(1) << 32
+
+	t.Run("increment", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, 1)
+		bsi.SetValue(hi, 2)
+		bsi.IncrementAll()
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+	})
+
+	t.Run("add one", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, 1)
+		bsi.SetValue(hi, 2)
+		one := NewDefaultBSI()
+		one.SetValue(0, 1)
+		one.SetValue(hi, 1)
+		bsi.Add(one)
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+		got, ok = one.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(1), got)
+		got, ok = one.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(1), got)
+	})
+
+	t.Run("add minus one", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, -1)
+		bsi.SetValue(hi, 4)
+		minus := NewDefaultBSI()
+		minus.SetValue(0, -1)
+		minus.SetValue(hi, -1)
+		bsi.Add(minus)
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(-2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+		got, ok = minus.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(-1), got)
+	})
+}
+
 func TestTransposeWithCounts(t *testing.T) {
 	bsi := setup()
 	bsi.SetValue(101, 50)

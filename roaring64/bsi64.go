@@ -1859,8 +1859,7 @@ func (b *BSI) addPlanes(planes []*Bitmap) {
 			b.bA[n-1].Or(&b.bA[n-2])
 		}
 	}
-	// carry is nil when there is no carry into plane i. Otherwise it is a
-	// bitmap owned by this function, so it can be modified in place.
+	// carry is nil when there is no carry into plane i.
 	var carry *Bitmap
 	for i := 0; i < width; i++ {
 		y := planes[len(planes)-1]
@@ -1879,10 +1878,12 @@ func (b *BSI) addPlanes(planes []*Bitmap) {
 		nextCarry := And(x, y)
 		x.Xor(y) // x now holds x^y
 		if carry != nil {
+			// Xor may install carry's own containers into x when carry has a
+			// high key x does not. Mutating carry after that clears the sum
+			// bit, so take carry&(x^y) first and leave carry alone.
+			term := And(carry, x)
 			x.Xor(carry) // x now holds the sum bit x^y^carry
-			// carry&(x^y) is carry&^(x^y^carry): reuse carry for it.
-			carry.AndNot(x)
-			nextCarry.Or(carry)
+			nextCarry.Or(term)
 		}
 		carry = nextCarry
 		if carry.IsEmpty() {
