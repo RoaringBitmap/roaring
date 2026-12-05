@@ -176,9 +176,8 @@ func byteSliceAsBoolSlice(slice []byte) (result []bool) {
 // only permissions, either at creation or by calling Mprotect from the
 // golang.org/x/sys/unix package.
 //
-// The resulting bitmap is read-only, as in CRoaring, where a frozen view
-// is a const bitmap. You must not modify it: do not call methods that
-// change rb in place, such as Add, Remove, AddRange, Flip, Clear, Or,
+// The resulting bitmap is read-only. You must not modify it: do not call
+// methods that change rb in place, such as Add, Remove, AddRange, Flip, Clear, Or,
 // And, Xor, AndNot, RunOptimize or CloneCopyOnWriteContainers, and do not
 // change its copy-on-write status (SetCopyOnWrite). Doing so may write
 // into buf or corrupt memory. Read-only methods (Contains,
