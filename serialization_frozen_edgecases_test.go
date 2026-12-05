@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -155,4 +156,55 @@ func TestFrozenViewUnaligned(t *testing.T) {
 		require.NoError(t, view.FrozenView(storage[off:off+len(data)]))
 		assert.True(t, view.Equals(want), off)
 	}
+}
+
+// A frozen view is read-only; Clone gives a modifiable bitmap that never
+// writes into the frozen buffer and survives the buffer going away once
+// CloneCopyOnWriteContainers has been called on it.
+func TestFrozenViewCloneIsModifiable(t *testing.T) {
+	src := New()
+	for k := uint64(0); k < 64; k++ {
+		src.AddRange(k<<16, k<<16+5000) // run containers
+	}
+	src.Add(70<<16 | 1)               // array container
+	src.AddRange(71<<16, 71<<16+4096) // bitmap container after Freeze
+	for i := uint32(0); i < 4096; i += 2 {
+		src.Remove(71<<16 + i)
+	}
+	buf, err := src.Freeze()
+	require.NoError(t, err)
+	orig := append([]byte(nil), buf...)
+
+	view := New()
+	require.NoError(t, view.FrozenView(buf))
+	clone := view.Clone()
+
+	// Modify every container, and remove whole containers.
+	for k := uint32(0); k < 64; k++ {
+		clone.Add(k<<16 + 60000)
+	}
+	clone.Remove(70<<16 | 1)
+	clone.RemoveRange(71<<16, 72<<16)
+	clone.Add(100 << 16)
+	assert.Equal(t, orig, buf, "modifying a clone of a frozen view wrote into the buffer")
+	assert.True(t, view.Equals(src), "modifying a clone of a frozen view changed the view")
+
+	want := src.Clone()
+	for k := uint32(0); k < 64; k++ {
+		want.Add(k<<16 + 60000)
+	}
+	want.Remove(70<<16 | 1)
+	want.RemoveRange(71<<16, 72<<16)
+	want.Add(100 << 16)
+
+	// Release the buffer: the clone must not depend on it anymore.
+	clone.CloneCopyOnWriteContainers()
+	for i := range buf {
+		buf[i] = 0xff
+	}
+	for i := 0; i < 5; i++ {
+		runtime.GC()
+	}
+	assert.True(t, clone.Equals(want))
+	assert.NoError(t, clone.Validate())
 }
