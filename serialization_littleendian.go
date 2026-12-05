@@ -176,21 +176,32 @@ func byteSliceAsBoolSlice(slice []byte) (result []bool) {
 // only permissions, either at creation or by calling Mprotect from the
 // golang.org/x/sys/unix package.
 //
-// Resulting bitmaps are effectively immutable in the following sense:
-// a copy-on-write marker is used so that when you modify the resulting
-// bitmap, copies of selected data (containers) are made.
-// You should *not* change the copy-on-write status of the resulting
-// bitmaps (SetCopyOnWrite).
+// The resulting bitmap is read-only, as in CRoaring, where a frozen view
+// is a const bitmap. You must not modify it: do not call methods that
+// change rb in place, such as Add, Remove, AddRange, Flip, Clear, Or,
+// And, Xor, AndNot, RunOptimize or CloneCopyOnWriteContainers, and do not
+// change its copy-on-write status (SetCopyOnWrite). Doing so may write
+// into buf or corrupt memory. Read-only methods (Contains,
+// GetCardinality, iterators, ToArray, ...) are fine, and rb may be used
+// as an argument of operations that produce or modify other bitmaps
+// (e.g., roaring.Or(rb, other) or other.Or(rb)).
 //
-// If buf becomes unavailable, then a bitmap created with
-// FromBuffer would be effectively broken. Furthermore, any
-// bitmap derived from this bitmap (e.g., via Or, And) might
-// also be broken. Thus, before making buf unavailable, you should
-// call CloneCopyOnWriteContainers on all such bitmaps.
+// If you need a bitmap you can modify, call Clone on the view: the
+// clone shares the data in buf through copy-on-write and can be modified
+// freely without affecting buf.
+//
+// If buf becomes unavailable, then the view is effectively broken.
+// Furthermore, any bitmap derived from it (e.g., via Clone, Or, And)
+// might also be broken. Thus, before making buf unavailable, you should
+// call CloneCopyOnWriteContainers on all derived bitmaps you keep (not
+// on the view itself) and stop using the view.
 func (rb *Bitmap) FrozenView(buf []byte) error {
 	return rb.highlowcontainer.frozenView(buf)
 }
 
+// MustFrozenView calls FrozenView and then Validate, returning the first
+// error. Use it when buf comes from an untrusted source. The resulting
+// bitmap is read-only: see FrozenView.
 func (rb *Bitmap) MustFrozenView(buf []byte) error {
 	if err := rb.FrozenView(buf); err != nil {
 		return err
