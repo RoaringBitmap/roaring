@@ -1809,11 +1809,16 @@ func (b *BSI) Retain(retain *Bitmap) (dropped uint64) {
 	return
 }
 
-// NewBSIRetainSet - Construct a new BSI from a clone of existing BSI, retain only values contained in foundSet
+// NewBSIRetainSet - Construct a new BSI from a clone of existing BSI, retain only values contained in foundSet.
+// The new BSI has the same width, MaxValue, MinValue and run optimization setting as b.
 func (b *BSI) NewBSIRetainSet(foundSet *Bitmap) *BSI {
 
-	newBSI := NewDefaultBSI()
-	newBSI.bA = make([]Bitmap, b.BitCount()+1)
+	newBSI := &BSI{
+		bA:           make([]Bitmap, len(b.bA)),
+		MaxValue:     b.MaxValue,
+		MinValue:     b.MinValue,
+		runOptimized: b.runOptimized,
+	}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {

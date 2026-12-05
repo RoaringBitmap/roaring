@@ -545,6 +545,41 @@ func BenchmarkBSIClone(b *testing.B) {
 	}
 }
 
+func TestCloneKeepsSettings(t *testing.T) {
+	bsi := NewBSI(1000, -1000)
+	bsi.SetValue(1, -5)
+	bsi.SetValue(2, 7)
+	bsi.RunOptimize()
+	for name, copied := range map[string]*BSI{
+		"Clone":           bsi.Clone(),
+		"NewBSIRetainSet": bsi.NewBSIRetainSet(BitmapOf(1)),
+	} {
+		assert.Equal(t, int64(1000), copied.MaxValue, name)
+		assert.Equal(t, int64(-1000), copied.MinValue, name)
+		assert.True(t, copied.HasRunCompression(), name)
+		assert.Equal(t, bsi.BitCount(), copied.BitCount(), name)
+		v, ok := copied.GetValue(1)
+		assert.True(t, ok, name)
+		assert.Equal(t, int64(-5), v, name)
+	}
+
+	// A copy of a fixed-width BSI stays fixed-width: SetValue does not widen
+	// it, just as it does not widen the original.
+	clone := bsi.Clone()
+	bsi.SetValue(3, 1<<40)
+	clone.SetValue(3, 1<<40)
+	assert.Equal(t, bsi.BitCount(), clone.BitCount())
+
+	// A copy of an auto-sized BSI stays auto-sized.
+	auto := NewDefaultBSI()
+	auto.SetValue(1, 3)
+	autoClone := auto.Clone()
+	assert.False(t, autoClone.HasRunCompression())
+	autoClone.SetValue(2, 1<<40)
+	v, _ := autoClone.GetValue(2)
+	assert.Equal(t, int64(1<<40), v)
+}
+
 func benchmarkBSIAddSetup(n int, bits uint, signed bool, seed int64) *BSI {
 	r := rand.New(rand.NewSource(seed))
 	bsi := NewDefaultBSI()
