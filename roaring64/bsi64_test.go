@@ -545,6 +545,89 @@ func BenchmarkBSIClone(b *testing.B) {
 	}
 }
 
+func TestCloneKeepsSettings(t *testing.T) {
+	bsi := NewBSI(1000, -1000)
+	bsi.SetValue(1, -5)
+	bsi.SetValue(2, 7)
+	bsi.RunOptimize()
+	for name, copied := range map[string]*BSI{
+		"Clone":           bsi.Clone(),
+		"NewBSIRetainSet": bsi.NewBSIRetainSet(BitmapOf(1)),
+	} {
+		assert.Equal(t, int64(1000), copied.MaxValue, name)
+		assert.Equal(t, int64(-1000), copied.MinValue, name)
+		assert.True(t, copied.HasRunCompression(), name)
+		assert.Equal(t, bsi.BitCount(), copied.BitCount(), name)
+		v, ok := copied.GetValue(1)
+		assert.True(t, ok, name)
+		assert.Equal(t, int64(-5), v, name)
+	}
+
+	// A copy of a fixed-width BSI stays fixed-width: SetValue does not widen
+	// it, just as it does not widen the original.
+	clone := bsi.Clone()
+	bsi.SetValue(3, 1<<40)
+	clone.SetValue(3, 1<<40)
+	assert.Equal(t, bsi.BitCount(), clone.BitCount())
+
+	// A copy of an auto-sized BSI stays auto-sized.
+	auto := NewDefaultBSI()
+	auto.SetValue(1, 3)
+	autoClone := auto.Clone()
+	assert.False(t, autoClone.HasRunCompression())
+	autoClone.SetValue(2, 1<<40)
+	v, _ := autoClone.GetValue(2)
+	assert.Equal(t, int64(1<<40), v)
+}
+
+func benchmarkBSIAddSetup(n int, bits uint, signed bool, seed int64) *BSI {
+	r := rand.New(rand.NewSource(seed))
+	bsi := NewDefaultBSI()
+	for i := 0; i < n; i++ {
+		v := r.Int63n(1 << bits)
+		if signed {
+			v -= 1 << (bits - 1)
+		}
+		bsi.SetValue(uint64(i), v)
+	}
+	return bsi
+}
+
+func BenchmarkBSIAdd(b *testing.B) {
+	cases := []struct {
+		name        string
+		bits, oBits uint
+		signed      bool
+		increment   bool
+	}{
+		{name: "same-width-signed", bits: 30, oBits: 30, signed: true},
+		{name: "same-width-unsigned", bits: 30, oBits: 30},
+		{name: "narrow-other", bits: 40, oBits: 8},
+		{name: "increment", bits: 30, increment: true},
+	}
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			base := benchmarkBSIAddSetup(100000, c.bits, c.signed, 1)
+			var other *BSI
+			if !c.increment {
+				other = benchmarkBSIAddSetup(100000, c.oBits, c.signed, 2)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				bsi := base.Clone()
+				b.StartTimer()
+				if c.increment {
+					bsi.IncrementAll()
+				} else {
+					bsi.Add(other)
+				}
+			}
+		})
+	}
+}
+
 func TestClone(t *testing.T) {
 	bsi := NewDefaultBSI()
 	// Setup values
@@ -688,6 +771,223 @@ func TestIncrementNegative(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, want, v, "column %d", col)
 	}
+}
+
+func TestEqualsDifferentWidths(t *testing.T) {
+	narrow := func(v int64) *BSI {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(1, v)
+		bsi.SetValue(2, 1)
+		return bsi
+	}
+	wide := func(v int64) *BSI {
+		bsi := NewBSI(1<<40, -(1 << 40))
+		bsi.SetValue(1, v)
+		bsi.SetValue(2, 1)
+		return bsi
+	}
+	for _, v := range []int64{-1, -2, -5, 0, 3, 5} {
+		n, w := narrow(v), wide(v)
+		assert.NotEqual(t, n.BitCount(), w.BitCount())
+		assert.True(t, n.Equals(w), "%d", v)
+		assert.True(t, w.Equals(n), "%d", v)
+	}
+
+	// Different values must not compare equal, even when the low planes of
+	// the narrower BSI match those of the wider one.
+	minusOne := narrow(-1) // planes 11
+	three := NewDefaultBSI()
+	three.SetValue(1, 4) // planes 0010
+	three.SetValue(1, 3) // planes 0011
+	three.SetValue(2, 1)
+	assert.Greater(t, three.BitCount(), minusOne.BitCount())
+	assert.False(t, minusOne.Equals(three))
+	assert.False(t, three.Equals(minusOne))
+	assert.False(t, wide(-1).Equals(wide(3)))
+
+	// A BSI with no planes holds only zeros.
+	noPlanes := &BSI{}
+	noPlanes.eBM.Add(1)
+	zero := NewDefaultBSI()
+	zero.SetValue(1, 0)
+	assert.True(t, noPlanes.Equals(zero))
+	assert.True(t, zero.Equals(noPlanes))
+	zero.SetValue(1, -1)
+	assert.False(t, noPlanes.Equals(zero))
+	assert.False(t, zero.Equals(noPlanes))
+}
+
+func TestNewBSIBounds(t *testing.T) {
+	// NewBSI(100, 0) is 7 bits plus a sign: -128..127, wider than [0, 100].
+	bsi := NewBSI(100, 0)
+	assert.Equal(t, 7, bsi.BitCount())
+	bsi.SetValue(1, 120)
+	bsi.SetValue(2, -1)
+	bsi.SetValue(3, 128)
+	bsi.SetValue(4, 200)
+	for col, want := range map[uint64]int64{1: 120, 2: -1, 3: -128, 4: -56} {
+		v, ok := bsi.GetValue(col)
+		assert.True(t, ok)
+		assert.Equal(t, want, v, "column %d", col)
+	}
+
+	many := NewBitmap()
+	many.Add(5)
+	bsi.SetMany(many, 200)
+	v, ok := bsi.GetValue(5)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56), v)
+
+	// Add widens a bounded BSI and leaves the recorded bounds alone.
+	other := NewDefaultBSI()
+	other.SetValue(4, -1<<20)
+	before := bsi.BitCount()
+	bsi.Add(other)
+	assert.Greater(t, bsi.BitCount(), before)
+	v, ok = bsi.GetValue(4)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56-1<<20), v)
+	assert.Equal(t, int64(100), bsi.MaxValue)
+	assert.Equal(t, int64(0), bsi.MinValue)
+}
+
+func TestAddWidth(t *testing.T) {
+	// Repeated additions do not keep widening the BSI.
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, 3)
+	one := NewDefaultBSI()
+	one.SetValue(1, 1)
+	for i := 0; i < 100; i++ {
+		bsi.Add(one)
+	}
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(103), v)
+	width := bsi.BitCount()
+	assert.Equal(t, 7, width) // 103 needs 7 bits plus the sign
+
+	// The width never shrinks, even when the values get smaller.
+	minusOne := NewDefaultBSI()
+	minusOne.SetValue(1, -1)
+	for i := 0; i < 100; i++ {
+		bsi.Add(minusOne)
+	}
+	v, _ = bsi.GetValue(1)
+	assert.Equal(t, int64(3), v)
+	assert.Equal(t, width, bsi.BitCount())
+
+	// A fixed-width BSI keeps its width and its bounds when the sum fits,
+	// and is widened when it does not. MaxValue and MinValue are unchanged.
+	fixed := NewBSI(1000, -1000)
+	fixedWidth := fixed.BitCount()
+	fixed.SetValue(1, -500)
+	fixed.Add(one)
+	assert.Equal(t, fixedWidth, fixed.BitCount())
+	v, _ = fixed.GetValue(1)
+	assert.Equal(t, int64(-499), v)
+	large := NewDefaultBSI()
+	large.SetValue(1, -1<<20)
+	fixed.Add(large)
+	assert.Greater(t, fixed.BitCount(), fixedWidth)
+	v, _ = fixed.GetValue(1)
+	assert.Equal(t, int64(-499-1<<20), v)
+	assert.Equal(t, int64(1000), fixed.MaxValue)
+	assert.Equal(t, int64(-1000), fixed.MinValue)
+}
+
+func TestAddPastInt64(t *testing.T) {
+	cases := []struct{ a, b int64 }{
+		{math.MaxInt64, 1},
+		{math.MaxInt64, math.MaxInt64},
+		{math.MinInt64, -1},
+		{math.MinInt64, math.MinInt64},
+	}
+	for _, c := range cases {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(1, c.a)
+		other := NewDefaultBSI()
+		other.SetValue(1, c.b)
+		bsi.Add(other)
+		want := new(big.Int).Add(big.NewInt(c.a), big.NewInt(c.b))
+		got, ok := bsi.GetBigValue(1)
+		assert.True(t, ok)
+		assert.Equal(t, 0, want.Cmp(got), "%d + %d: got %v", c.a, c.b, got)
+		assert.Panics(t, func() { bsi.GetValue(1) }, "%d + %d", c.a, c.b)
+	}
+
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, math.MaxInt64)
+	bsi.IncrementAll()
+	got, _ := bsi.GetBigValue(1)
+	want := new(big.Int).Add(big.NewInt(math.MaxInt64), big.NewInt(1))
+	assert.Equal(t, 0, want.Cmp(got), "got %v", got)
+	assert.Panics(t, func() { bsi.GetValue(1) })
+
+	// Adding back into range makes the value readable as int64 again.
+	minusOne := NewDefaultBSI()
+	minusOne.SetValue(1, -1)
+	bsi.Add(minusOne)
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(math.MaxInt64), v)
+}
+
+// Column IDs in different roaring64 high halves make the carry bitmap hold
+// a key that the value plane does not.
+func TestAddAcrossHighKeys(t *testing.T) {
+	const hi = uint64(1) << 32
+
+	t.Run("increment", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, 1)
+		bsi.SetValue(hi, 2)
+		bsi.IncrementAll()
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+	})
+
+	t.Run("add one", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, 1)
+		bsi.SetValue(hi, 2)
+		one := NewDefaultBSI()
+		one.SetValue(0, 1)
+		one.SetValue(hi, 1)
+		bsi.Add(one)
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+		got, ok = one.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(1), got)
+		got, ok = one.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(1), got)
+	})
+
+	t.Run("add minus one", func(t *testing.T) {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(0, -1)
+		bsi.SetValue(hi, 4)
+		minus := NewDefaultBSI()
+		minus.SetValue(0, -1)
+		minus.SetValue(hi, -1)
+		bsi.Add(minus)
+		got, ok := bsi.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(-2), got)
+		got, ok = bsi.GetValue(hi)
+		assert.True(t, ok)
+		assert.Equal(t, int64(3), got)
+		got, ok = minus.GetValue(0)
+		assert.True(t, ok)
+		assert.Equal(t, int64(-1), got)
+	})
 }
 
 func TestTransposeWithCounts(t *testing.T) {
