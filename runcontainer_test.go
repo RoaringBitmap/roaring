@@ -2572,6 +2572,12 @@ func TestIntervalValidationFailing(t *testing.T) {
 	rc.iv = append(rc.iv, a, b, c, d)
 	assert.ErrorIs(t, rc.validate(), ErrRunIntervalOverlap)
 
+	// each comparison must start from the interval just before it: the first
+	// pair here is valid, and only the pair after it is contiguous
+	rc = &runContainer16{}
+	rc.iv = append(rc.iv, newInterval16Range(0, 0), newInterval16Range(2, 2), newInterval16Range(3, 3))
+	assert.ErrorIs(t, rc.validate(), ErrRunIntervalOverlap)
+
 	a = newInterval16Range(0, 10)
 	b = newInterval16Range(100, 200)
 
@@ -2630,6 +2636,26 @@ func TestIntervalValidationsPassing(t *testing.T) {
 	b = newInterval16Range(uint16(MaxIntervalsSum+3), uint16(MaxIntervalsSum*2))
 	rc.iv = append(rc.iv, a, b)
 	assert.NoError(t, rc.validate())
+}
+
+// go test -bench BenchmarkValidateRunContainer -run -
+func BenchmarkValidateRunContainer(b *testing.B) {
+	// A bitmap read from a serialized source may hold a run container with
+	// up to 32768 runs, one per even value; bitmaps the library builds itself
+	// keep at most maxRunsInRunContainer runs.
+	for _, runs := range []int{100, 1000, maxRunsInRunContainer, 1 << 15} {
+		b.Run(fmt.Sprint(runs), func(b *testing.B) {
+			rb := NewBitmap()
+			rb.highlowcontainer.appendContainer(0, newRunContainer16TakeOwnership(runsEvery(runs, 2, 1)), false)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := rb.Validate(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestRunContainerUnionCardinality(t *testing.T) {
