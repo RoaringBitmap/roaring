@@ -21,11 +21,13 @@ import (
 type BSI struct {
 	bA  []Bitmap
 	eBM Bitmap // Existence BitMap
-	// MaxValue and MinValue are the bounds given to NewBSI. They only choose
-	// the initial width and whether SetValue may widen the BSI: when both are
-	// zero, SetValue widens it as needed; otherwise the width is fixed and
-	// SetValue keeps only as many low-order bits as fit. They are not
-	// updated when Add or Increment widen the BSI, and no query reads them.
+	// MaxValue and MinValue are the bounds passed to NewBSI. They select the
+	// initial number of planes. When both are zero, SetValue, SetMany,
+	// SetBigValue, and SetBigMany grow the BSI to fit. Otherwise those setters
+	// leave the plane count alone, and a value that does not fit is truncated
+	// to the low-order bits of that width rather than clamped to the bounds.
+	// Add and Increment may still append planes; they do not update these
+	// fields. No query reads them.
 	MaxValue     int64
 	MinValue     int64
 	runOptimized bool
@@ -37,11 +39,14 @@ type BSIValuePair struct {
 	Value    int64
 }
 
-// NewBSI constructs a new BSI wide enough for values in [minValue, maxValue].
-// If either bound is non-zero, the width is fixed: SetValue does not widen the
-// BSI, and it is your responsibility to only set values within the bounds, since
-// a value that does not fit is silently truncated. If both bounds are zero, the
-// BSI is sized automatically (see NewDefaultBSI).
+// NewBSI constructs a BSI with one sign plane plus enough planes for the
+// significant bits of minValue and maxValue. That signed width often extends
+// past [minValue, maxValue], and a value inside the planes is stored as-is.
+// If either bound is non-zero, SetValue, SetMany, SetBigValue, and SetBigMany
+// do not grow the planes; a value outside that signed width is truncated to
+// its low-order bits, not clamped to [minValue, maxValue]. Add and Increment
+// may still append planes. If both bounds are zero, the BSI grows
+// automatically (see NewDefaultBSI).
 func NewBSI(maxValue int64, minValue int64) *BSI {
 
 	bitszmin := big.NewInt(minValue).BitLen() + 1

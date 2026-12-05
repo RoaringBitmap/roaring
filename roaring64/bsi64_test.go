@@ -690,6 +690,40 @@ func TestIncrementNegative(t *testing.T) {
 	}
 }
 
+func TestNewBSIBounds(t *testing.T) {
+	// NewBSI(100, 0) is 7 bits plus a sign: -128..127, wider than [0, 100].
+	bsi := NewBSI(100, 0)
+	assert.Equal(t, 7, bsi.BitCount())
+	bsi.SetValue(1, 120)
+	bsi.SetValue(2, -1)
+	bsi.SetValue(3, 128)
+	bsi.SetValue(4, 200)
+	for col, want := range map[uint64]int64{1: 120, 2: -1, 3: -128, 4: -56} {
+		v, ok := bsi.GetValue(col)
+		assert.True(t, ok)
+		assert.Equal(t, want, v, "column %d", col)
+	}
+
+	many := NewBitmap()
+	many.Add(5)
+	bsi.SetMany(many, 200)
+	v, ok := bsi.GetValue(5)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56), v)
+
+	// Add widens a bounded BSI and leaves the recorded bounds alone.
+	other := NewDefaultBSI()
+	other.SetValue(4, -1<<20)
+	before := bsi.BitCount()
+	bsi.Add(other)
+	assert.Greater(t, bsi.BitCount(), before)
+	v, ok = bsi.GetValue(4)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56-1<<20), v)
+	assert.Equal(t, int64(100), bsi.MaxValue)
+	assert.Equal(t, int64(0), bsi.MinValue)
+}
+
 func TestAddWidth(t *testing.T) {
 	// Repeated additions do not keep widening the BSI.
 	bsi := NewDefaultBSI()
