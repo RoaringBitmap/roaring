@@ -1,6 +1,7 @@
 package roaring
 
 import (
+	"encoding/binary"
 	"math/bits"
 	"math/rand"
 	"testing"
@@ -150,4 +151,108 @@ func BenchmarkBitmapContainerToArrayOps(b *testing.B) {
 			benchBitmapToArrayOp(b, src, func(x, y *bitmapContainer) container { return x.andNotBitmap(y) })
 		})
 	}
+}
+
+// The vector decoders must never write past the destination slice, even when
+// it is too short for the values (a caller-supplied slice of the wrong size, or
+// a bitmap whose stored cardinality was forged and not validated). They must
+// behave like the scalar loops: panic at the slice bound, and leave the memory
+// after the slice untouched.
+func TestVectorFillRespectsDestinationLength(t *testing.T) {
+	const guard = 256
+
+	expectPanic := func(t *testing.T, name string, f func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected a panic", name)
+			}
+		}()
+		f()
+	}
+
+	t.Run("ToExistingArray", func(t *testing.T) {
+		rb := New()
+		rb.AddRange(0, 4097)
+		if err := rb.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		card := int(rb.GetCardinality())
+		for _, short := range []int{1, 2, 33, 64, 65} {
+			buf := make([]uint32, card+guard)
+			for i := range buf {
+				buf[i] = 0xDEADBEEF
+			}
+			dst := buf[:card-short]
+			expectPanic(t, "ToExistingArray", func() { rb.ToExistingArray(&dst) })
+			for i := card - short; i < len(buf); i++ {
+				if buf[i] != 0xDEADBEEF {
+					t.Fatalf("short by %d: wrote %#x at index %d, past the slice", short, buf[i], i)
+				}
+			}
+		}
+	})
+
+	fill16 := func(t *testing.T, name string, card int, f func(dst []uint16)) {
+		t.Helper()
+		for _, short := range []int{1, 2, 33, 64, 65} {
+			if short > card {
+				continue
+			}
+			buf := make([]uint16, card+guard)
+			for i := range buf {
+				buf[i] = 0xBEEF
+			}
+			expectPanic(t, name, func() { f(buf[:card-short]) })
+			for i := card - short; i < len(buf); i++ {
+				if buf[i] != 0xBEEF {
+					t.Fatalf("%s card %d short by %d: wrote %#x at index %d, past the slice", name, card, short, buf[i], i)
+				}
+			}
+		}
+	}
+
+	for _, card := range []int{100, 700, 2000, 4096} {
+		a := fillArrayTestBitmap(card, 1)
+		b := fillArrayTestBitmap(card, 2)
+		fill16(t, "fillArray", card, func(dst []uint16) { a.fillArray(dst) })
+		fill16(t, "fillArrayAND", int(popcntAndSlice(a.bitmap, b.bitmap)),
+			func(dst []uint16) { fillArrayAND(dst, a.bitmap, b.bitmap) })
+		fill16(t, "fillArrayANDNOT", int(popcntMaskSlice(a.bitmap, b.bitmap)),
+			func(dst []uint16) { fillArrayANDNOT(dst, a.bitmap, b.bitmap) })
+		fill16(t, "fillArrayXOR", int(popcntXorSlice(a.bitmap, b.bitmap)),
+			func(dst []uint16) { fillArrayXOR(dst, a.bitmap, b.bitmap) })
+	}
+
+	// A serialized bitmap container whose header understates its cardinality:
+	// deserialization accepts it, Validate rejects it. Using it without
+	// validation may panic, but must not write out of bounds.
+	t.Run("ForgedCardinality", func(t *testing.T) {
+		rb := New()
+		for i := uint32(3); rb.GetCardinality() < 8000; i += 7 {
+			rb.Add(i)
+		}
+		data, err := rb.ToBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary.LittleEndian.PutUint16(data[10:12], 4097-1)
+
+		forged := New()
+		if _, err := forged.FromBuffer(data); err != nil {
+			t.Fatal(err)
+		}
+		if forged.Validate() == nil {
+			t.Fatal("Validate accepted a forged cardinality")
+		}
+		expectPanic(t, "ToArray", func() { forged.ToArray() })
+
+		forged = New()
+		if err := forged.UnmarshalBinary(data); err != nil {
+			t.Fatal(err)
+		}
+		// Dropping to 4096 values converts the container to an array
+		// container sized from the forged cardinality.
+		expectPanic(t, "Remove", func() { forged.Remove(3) })
+	})
 }

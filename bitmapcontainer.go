@@ -194,7 +194,9 @@ func (bcmi *bitmapContainerManyIterator) nextMany(hs uint32, buf []uint32) int {
 					break
 				}
 				start := base + 1
-				n = fillLeastSignificant16bitsVector(bitmap[start:start+words], buf, n, hs|uint32(start)*64)
+				// words is capped so that 64 values per word fit in buf,
+				// which is what the unchecked decoder requires.
+				n = fillLeastSignificant16bitsVectorUnchecked(bitmap[start:start+words], buf, n, hs|uint32(start)*64)
 				base += words
 			}
 
@@ -349,7 +351,9 @@ const bitmapContainerVectorFillMinCardinality = 4096
 
 func (bc *bitmapContainer) fillLeastSignificant16bits(x []uint32, i int, mask uint32) int {
 	if useVectorFill && bc.cardinality >= bitmapContainerVectorFillMinCardinality {
-		return fillLeastSignificant16bitsVector(bc.bitmap, x, i, mask)
+		if n := fillLeastSignificant16bitsVector(bc.bitmap, x, i, mask); n >= 0 {
+			return n
+		}
 	}
 	return fillLeastSignificant16bitsScalar(bc.bitmap, x, i, mask)
 }
@@ -1171,12 +1175,15 @@ const bitmapContainerSkipMaxCardinality = 768
 // length is the container's cardinality.
 func (bc *bitmapContainer) fillArray(container []uint16) {
 	if useVectorFill {
+		var ok bool
 		if len(container) < bitmapContainerSkipMaxCardinality {
-			fillArraySkipVector(bc.bitmap, container)
+			ok = fillArraySkipVector(bc.bitmap, container)
 		} else {
-			fillArrayVector(bc.bitmap, container)
+			ok = fillArrayVector(bc.bitmap, container)
 		}
-		return
+		if ok {
+			return
+		}
 	}
 	fillArrayScalar(bc.bitmap, container)
 }
