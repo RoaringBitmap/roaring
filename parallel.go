@@ -376,6 +376,8 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	} else {
 		chunkCount = parallelism * 4
 		chunkSize = (keyRange + chunkCount - 1) / chunkCount
+		// Only schedule chunks whose starting key is within the key range.
+		chunkCount = (keyRange + chunkSize - 1) / chunkSize
 	}
 
 	if chunkCount*chunkSize < keyRange {
