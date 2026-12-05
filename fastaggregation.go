@@ -71,24 +71,14 @@ main:
 				}
 				s1 = x1.highlowcontainer.getKeyAtIndex(pos1)
 			} else if s1 > s2 {
-				x1.highlowcontainer.insertNewKeyValueAt(pos1, s2, x2.highlowcontainer.getContainerAtIndex(pos2).clone())
-				pos2++
-				pos1++
-				length1++
-				if pos2 == length2 {
-					break main
-				}
-				s2 = x2.highlowcontainer.getKeyAtIndex(pos2)
+				// A source-only key must be inserted at pos1. Inserting in
+				// place shifts the rest of the receiver once per inserted key,
+				// which is quadratic when many keys are interleaved. Finish
+				// the merge into fresh slices in a single linear pass instead.
+				x1.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, mergeLazyOr)
+				return x1
 			} else {
-				c1 := x1.highlowcontainer.getWritableContainerAtIndex(pos1)
-				// runContainer16.lazyIOR falls back to a slow ior path
-				// (O(N log R) per merged element); promote to bitmapContainer
-				// first, whose lazy union is O(1024) regardless of cardinality.
-				// See https://github.com/RoaringBitmap/roaring/issues/81.
-				if rc, ok := c1.(*runContainer16); ok && !rc.isFull() {
-					c1 = rc.toBitmapContainer()
-				}
-				x1.highlowcontainer.containers[pos1] = c1.lazyIOR(x2.highlowcontainer.getContainerAtIndex(pos2))
+				x1.highlowcontainer.containers[pos1] = x1.highlowcontainer.getLazyUnionedWritableContainer(pos1, x2.highlowcontainer.getContainerAtIndex(pos2))
 				x1.highlowcontainer.needCopyOnWrite[pos1] = false
 				pos1++
 				pos2++

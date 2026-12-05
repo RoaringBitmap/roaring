@@ -1638,7 +1638,7 @@ func (rb *Bitmap) Xor(x2 *Bitmap) {
 				// place shifts the aligned suffix once per inserted key, which
 				// is quadratic when many keys are interleaved. Finish the merge
 				// into fresh slices in a single linear pass instead.
-				rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, true)
+				rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, mergeXor)
 				return
 			} else {
 				c := rb.highlowcontainer.getWritableContainerAtIndex(pos1).ixor(x2.highlowcontainer.getContainerAtIndex(pos2))
@@ -1651,7 +1651,7 @@ func (rb *Bitmap) Xor(x2 *Bitmap) {
 					// place would shift the suffix once per removed key (also
 					// quadratic), so finish the merge into fresh slices,
 					// dropping this now-empty container.
-					rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1+1, pos2+1, true)
+					rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1+1, pos2+1, mergeXor)
 					return
 				}
 			}
@@ -1688,7 +1688,7 @@ main:
 				// aligned suffix once per inserted key, which is quadratic when
 				// many source-only keys are interleaved. Finish the merge into
 				// fresh slices in a single linear pass instead.
-				rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, false)
+				rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, mergeOr)
 				return
 			} else {
 				newcont := rb.highlowcontainer.getUnionedWritableContainer(pos1, x2.highlowcontainer.getContainerAtIndex(pos2))
