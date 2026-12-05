@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"math/rand"
 	"os"
@@ -735,6 +736,119 @@ func TestIncrementNegative(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, want, v, "column %d", col)
 	}
+}
+
+func TestNewBSIBounds(t *testing.T) {
+	// NewBSI(100, 0) is 7 bits plus a sign: -128..127, wider than [0, 100].
+	bsi := NewBSI(100, 0)
+	assert.Equal(t, 7, bsi.BitCount())
+	bsi.SetValue(1, 120)
+	bsi.SetValue(2, -1)
+	bsi.SetValue(3, 128)
+	bsi.SetValue(4, 200)
+	for col, want := range map[uint64]int64{1: 120, 2: -1, 3: -128, 4: -56} {
+		v, ok := bsi.GetValue(col)
+		assert.True(t, ok)
+		assert.Equal(t, want, v, "column %d", col)
+	}
+
+	many := NewBitmap()
+	many.Add(5)
+	bsi.SetMany(many, 200)
+	v, ok := bsi.GetValue(5)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56), v)
+
+	// Add widens a bounded BSI and leaves the recorded bounds alone.
+	other := NewDefaultBSI()
+	other.SetValue(4, -1<<20)
+	before := bsi.BitCount()
+	bsi.Add(other)
+	assert.Greater(t, bsi.BitCount(), before)
+	v, ok = bsi.GetValue(4)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-56-1<<20), v)
+	assert.Equal(t, int64(100), bsi.MaxValue)
+	assert.Equal(t, int64(0), bsi.MinValue)
+}
+
+func TestAddWidth(t *testing.T) {
+	// Repeated additions do not keep widening the BSI.
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, 3)
+	one := NewDefaultBSI()
+	one.SetValue(1, 1)
+	for i := 0; i < 100; i++ {
+		bsi.Add(one)
+	}
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(103), v)
+	width := bsi.BitCount()
+	assert.Equal(t, 7, width) // 103 needs 7 bits plus the sign
+
+	// The width never shrinks, even when the values get smaller.
+	minusOne := NewDefaultBSI()
+	minusOne.SetValue(1, -1)
+	for i := 0; i < 100; i++ {
+		bsi.Add(minusOne)
+	}
+	v, _ = bsi.GetValue(1)
+	assert.Equal(t, int64(3), v)
+	assert.Equal(t, width, bsi.BitCount())
+
+	// A fixed-width BSI keeps its width and its bounds when the sum fits,
+	// and is widened when it does not. MaxValue and MinValue are unchanged.
+	fixed := NewBSI(1000, -1000)
+	fixedWidth := fixed.BitCount()
+	fixed.SetValue(1, -500)
+	fixed.Add(one)
+	assert.Equal(t, fixedWidth, fixed.BitCount())
+	v, _ = fixed.GetValue(1)
+	assert.Equal(t, int64(-499), v)
+	large := NewDefaultBSI()
+	large.SetValue(1, -1<<20)
+	fixed.Add(large)
+	assert.Greater(t, fixed.BitCount(), fixedWidth)
+	v, _ = fixed.GetValue(1)
+	assert.Equal(t, int64(-499-1<<20), v)
+	assert.Equal(t, int64(1000), fixed.MaxValue)
+	assert.Equal(t, int64(-1000), fixed.MinValue)
+}
+
+func TestAddPastInt64(t *testing.T) {
+	cases := []struct{ a, b int64 }{
+		{math.MaxInt64, 1},
+		{math.MaxInt64, math.MaxInt64},
+		{math.MinInt64, -1},
+		{math.MinInt64, math.MinInt64},
+	}
+	for _, c := range cases {
+		bsi := NewDefaultBSI()
+		bsi.SetValue(1, c.a)
+		other := NewDefaultBSI()
+		other.SetValue(1, c.b)
+		bsi.Add(other)
+		want := new(big.Int).Add(big.NewInt(c.a), big.NewInt(c.b))
+		got, ok := bsi.GetBigValue(1)
+		assert.True(t, ok)
+		assert.Equal(t, 0, want.Cmp(got), "%d + %d: got %v", c.a, c.b, got)
+		assert.Panics(t, func() { bsi.GetValue(1) }, "%d + %d", c.a, c.b)
+	}
+
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, math.MaxInt64)
+	bsi.IncrementAll()
+	got, _ := bsi.GetBigValue(1)
+	want := new(big.Int).Add(big.NewInt(math.MaxInt64), big.NewInt(1))
+	assert.Equal(t, 0, want.Cmp(got), "got %v", got)
+	assert.Panics(t, func() { bsi.GetValue(1) })
+
+	// Adding back into range makes the value readable as int64 again.
+	minusOne := NewDefaultBSI()
+	minusOne.SetValue(1, -1)
+	bsi.Add(minusOne)
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(math.MaxInt64), v)
 }
 
 // Column IDs in different roaring64 high halves make the carry bitmap hold

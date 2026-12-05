@@ -19,8 +19,15 @@ import (
 // It depends upon the bitmap libraries.  It is not thread safe, so
 // upstream concurrency guards must be provided.
 type BSI struct {
-	bA           []Bitmap
-	eBM          Bitmap // Existence BitMap
+	bA  []Bitmap
+	eBM Bitmap // Existence BitMap
+	// MaxValue and MinValue are the bounds passed to NewBSI. They select the
+	// initial number of planes. When both are zero, SetValue, SetMany,
+	// SetBigValue, and SetBigMany grow the BSI to fit. Otherwise those setters
+	// leave the plane count alone, and a value that does not fit is truncated
+	// to the low-order bits of that width rather than clamped to the bounds.
+	// Add and Increment may still append planes; they do not update these
+	// fields. No query reads them.
 	MaxValue     int64
 	MinValue     int64
 	runOptimized bool
@@ -32,9 +39,14 @@ type BSIValuePair struct {
 	Value    int64
 }
 
-// NewBSI constructs a new BSI. Note that it is your responsibility to ensure that
-// the min/max values are set correctly. Queries CompareValue, MinMax, etc. will not
-// work correctly if the min/max values are not set correctly.
+// NewBSI constructs a BSI with one sign plane plus enough planes for the
+// significant bits of minValue and maxValue. That signed width often extends
+// past [minValue, maxValue], and a value inside the planes is stored as-is.
+// If either bound is non-zero, SetValue, SetMany, SetBigValue, and SetBigMany
+// do not grow the planes; a value outside that signed width is truncated to
+// its low-order bits, not clamped to [minValue, maxValue]. Add and Increment
+// may still append planes. If both bounds are zero, the BSI grows
+// automatically (see NewDefaultBSI).
 func NewBSI(maxValue int64, minValue int64) *BSI {
 
 	bitszmin := big.NewInt(minValue).BitLen() + 1
@@ -1827,6 +1839,11 @@ func (b *BSI) Clone() *BSI {
 }
 
 // Add - In-place sum the contents of another BSI with this BSI, column wise.
+// A column that is missing on one side counts as zero there. Values are
+// signed, and the sum is exact: the BSI is widened as needed, even past 64
+// bits (GetBigValue then returns the sum, while GetValue panics). Add never
+// makes the BSI narrower than it was, so its width only grows, even if the
+// values later get smaller. It does not update MaxValue or MinValue.
 func (b *BSI) Add(other *BSI) {
 	if other == b {
 		other = b.Clone()
@@ -1938,6 +1955,9 @@ func transposeWithCounts(input *BSI, filterSet *Bitmap, batch []uint64, resultsC
 }
 
 // Increment - In-place increment of values in a BSI.  Found set select columns for incrementing.
+// A column in foundSet that has no value gets the value 1. If foundSet is nil,
+// every column with a value is incremented. As with Add, the BSI is widened as
+// needed, and never made narrower.
 func (b *BSI) Increment(foundSet *Bitmap) {
 	if foundSet == nil {
 		foundSet = &b.eBM
