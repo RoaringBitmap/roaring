@@ -65,8 +65,7 @@ func fillArrayAND(container []uint16, bitmap1, bitmap2 []uint64) {
 	if len(bitmap1) != len(bitmap2) {
 		panic("array lengths don't match")
 	}
-	if useVectorFill {
-		fillArrayANDVector(container, bitmap1, bitmap2)
+	if useVectorFill && fillArrayANDVector(container, bitmap1, bitmap2) {
 		return
 	}
 	pos := 0
@@ -85,8 +84,7 @@ func fillArrayANDNOT(container []uint16, bitmap1, bitmap2 []uint64) {
 	if len(bitmap1) != len(bitmap2) {
 		panic("array lengths don't match")
 	}
-	if useVectorFill {
-		fillArrayANDNOTVector(container, bitmap1, bitmap2)
+	if useVectorFill && fillArrayANDNOTVector(container, bitmap1, bitmap2) {
 		return
 	}
 	pos := 0
@@ -105,8 +103,7 @@ func fillArrayXOR(container []uint16, bitmap1, bitmap2 []uint64) {
 	if len(bitmap1) != len(bitmap2) {
 		panic("array lengths don't match")
 	}
-	if useVectorFill {
-		fillArrayXORVector(container, bitmap1, bitmap2)
+	if useVectorFill && fillArrayXORVector(container, bitmap1, bitmap2) {
 		return
 	}
 	pos := 0
