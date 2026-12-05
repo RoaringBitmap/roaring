@@ -324,7 +324,9 @@ func (b *BSI) CompareValue(parallelism int, op Operation, valueOrStart, end int6
 	if foundSet == nil {
 		return parallelExecutor(parallelism, comp, compareValue, b.eBM)
 	}
-	return parallelExecutor(parallelism, comp, compareValue, foundSet)
+	// A column of foundSet that holds no value cannot match: without the
+	// intersection it would be compared as if it held zero.
+	return parallelExecutor(parallelism, comp, compareValue, roaring.And(foundSet, b.eBM))
 }
 
 func compareValue(e *task, batch []uint32, resultsChan chan *roaring.Bitmap, wg *sync.WaitGroup) {
