@@ -295,6 +295,22 @@ func TestParOr(t *testing.T) {
 	assert.Equal(t, uint64(200), bsi1.eBM.GetCardinality())
 }
 
+func TestParOrDifferentWidths(t *testing.T) {
+	wide := NewDefaultBSI()
+	wide.SetValue(1, 8)
+	narrow := NewDefaultBSI()
+	narrow.SetValue(2, 1)
+
+	bsi := NewDefaultBSI()
+	bsi.ParOr(0, wide, narrow)
+	gv, ok := bsi.GetValue(1)
+	assert.True(t, ok)
+	assert.Equal(t, int64(8), gv)
+	gv, ok = bsi.GetValue(2)
+	assert.True(t, ok)
+	assert.Equal(t, int64(1), gv)
+}
+
 func TestNewBSIRetainSet(t *testing.T) {
 
 	bsi := setup()
