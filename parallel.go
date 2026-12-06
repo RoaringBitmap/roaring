@@ -18,13 +18,15 @@ type bitmapContainerKey struct {
 type multipleContainers struct {
 	key        uint16
 	containers []container
+	owner      bitmapContainerKey // owner of containers[0]
 	idx        int
 }
 
 type keyedContainer struct {
-	key       uint16
-	container container
-	idx       int
+	key             uint16
+	container       container
+	idx             int
+	needCopyOnWrite bool
 }
 
 type bitmapContainerHeap []bitmapContainerKey
@@ -77,6 +79,7 @@ func (h *bitmapContainerHeap) Next(containers []container) multipleContainers {
 		return multipleContainers{}
 	}
 
+	owner := h.Peek()
 	key, container := h.popIncrementing()
 	containers = append(containers, container)
 
@@ -88,6 +91,7 @@ func (h *bitmapContainerHeap) Next(containers []container) multipleContainers {
 	return multipleContainers{
 		key,
 		containers,
+		owner,
 		-1,
 	}
 }
@@ -145,15 +149,18 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 	appendedKeys := 0
 	var keys []uint16
 	var containers []container
+	var needCopyOnWrite []bool
 	for appendedKeys != expectedKeys {
 		select {
 		case item := <-resultChan:
 			if len(keys) <= item.idx {
 				keys = append(keys, make([]uint16, item.idx-len(keys)+1)...)
 				containers = append(containers, make([]container, item.idx-len(containers)+1)...)
+				needCopyOnWrite = append(needCopyOnWrite, make([]bool, item.idx-len(needCopyOnWrite)+1)...)
 			}
 			keys[item.idx] = item.key
 			containers[item.idx] = item.container
+			needCopyOnWrite[item.idx] = item.needCopyOnWrite
 
 			appendedKeys++
 		case msg := <-expectedKeysChan:
@@ -170,7 +177,7 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 	}
 	for i := range keys {
 		if containers[i] != nil { // in case a resulting container was empty, see ParAnd function
-			answer.highlowcontainer.appendContainer(keys[i], containers[i], false)
+			answer.highlowcontainer.appendContainer(keys[i], containers[i], needCopyOnWrite[i])
 		}
 	}
 
@@ -219,6 +226,7 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 				input.key,
 				c,
 				input.idx,
+				false,
 			}
 			resultChan <- kx
 			pool.Put(input.containers[:0])
@@ -235,10 +243,20 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	for h.Len() > 0 {
 		ck := h.Next(pool.Get().([]container))
 		if len(ck.containers) == 1 {
+			// The container belongs to one input only. Share it only when that
+			// input already marks it copy-on-write, and carry the mark into the
+			// result; otherwise the result must own a copy, since neither bitmap
+			// would copy the container before writing to it.
+			c := ck.containers[0]
+			shared := ck.owner.bitmap.highlowcontainer.needsCopyOnWrite(ck.owner.idx)
+			if !shared {
+				c = c.clone()
+			}
 			resultChan <- keyedContainer{
 				ck.key,
-				ck.containers[0],
+				c,
 				idx,
+				shared,
 			}
 			pool.Put(ck.containers[:0])
 		} else {
@@ -300,6 +318,7 @@ func ParAnd(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 				input.key,
 				c,
 				input.idx,
+				false,
 			}
 			resultChan <- kx
 		}
@@ -574,8 +593,18 @@ func lazyIOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 				}
 				key1 = ra1.getKeyAtIndex(idx1)
 			} else if key1 > key2 {
-				ra1.insertNewKeyValueAt(idx1, key2, ra2.getContainerAtIndex(idx2))
-				ra1.needCopyOnWrite[idx1] = true
+				// Share a container that its input already marks copy-on-write,
+				// carrying the mark into the result; otherwise the result must
+				// own a copy, since neither bitmap would copy it before writing.
+				c2 := ra2.getContainerAtIndex(idx2)
+				shared := ra2.needsCopyOnWrite(idx2)
+				if !shared {
+					c2 = c2.clone()
+				}
+				ra1.insertNewKeyValueAt(idx1, key2, c2)
+				if shared {
+					ra1.setNeedsCopyOnWrite(idx1)
+				}
 				idx2++
 				idx1++
 				length1++

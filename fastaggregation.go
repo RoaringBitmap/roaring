@@ -157,6 +157,8 @@ func FastOr(bitmaps ...*Bitmap) *Bitmap {
 func HeapOr(bitmaps ...*Bitmap) *Bitmap {
 	if len(bitmaps) == 0 {
 		return NewBitmap()
+	} else if len(bitmaps) == 1 {
+		return bitmaps[0].Clone()
 	}
 	// TODO:  for better speed, we could do the operation lazily, see Java implementation
 	pq := make(priorityQueue, len(bitmaps))
@@ -179,6 +181,8 @@ func HeapOr(bitmaps ...*Bitmap) *Bitmap {
 func HeapXor(bitmaps ...*Bitmap) *Bitmap {
 	if len(bitmaps) == 0 {
 		return NewBitmap()
+	} else if len(bitmaps) == 1 {
+		return bitmaps[0].Clone()
 	}
 
 	pq := make(priorityQueue, len(bitmaps))

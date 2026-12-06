@@ -334,6 +334,10 @@ func (ra *roaringArray) getFastContainerAtIndex(i int, needsWriteable bool) cont
 	case *runContainer16:
 		if !t.isFull() {
 			c = t.toBitmapContainer()
+		} else if needsWriteable && ra.needCopyOnWrite[i] {
+			// A full run container is its own union with anything, so lazyIOR
+			// returns it unchanged: the caller must not get the shared one.
+			c = t.clone()
 		}
 	case *bitmapContainer:
 		if needsWriteable && ra.needCopyOnWrite[i] {
