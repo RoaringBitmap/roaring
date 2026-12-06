@@ -535,13 +535,9 @@ func (b *BSI) ParOr(parallelism int, bsis ...*BSI) {
 	for i := range a {
 		a[i] = make([]*roaring.Bitmap, 0)
 		for _, x := range bsis {
+			// A BSI narrower than i+1 bits has no bits set in plane i.
 			if len(x.bA) > i {
 				a[i] = append(a[i], x.bA[i])
-			} else {
-				a[i] = []*roaring.Bitmap{roaring.NewBitmap()}
-				if b.runOptimized {
-					a[i][0].RunOptimize()
-				}
 			}
 		}
 	}
