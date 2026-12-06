@@ -11,6 +11,13 @@ import (
 )
 
 type container interface {
+	// Non-inplace binary operations such as and and or return a new container.
+	// The iand, ior, ixor and iandNot operations may modify the receiver, but
+	// may instead allocate and return a different container. The receiver may
+	// therefore be left unchanged even when the operation succeeds. Callers must
+	// always use the returned container as the result and replace their
+	// reference to the receiver; ignoring the return value is invalid.
+
 	// addOffset returns the (low, high) parts of the shifted container.
 	// Whenever one of them would be empty, nil will be returned instead to
 	// avoid unnecessary allocations.
