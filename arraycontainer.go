@@ -3,6 +3,7 @@ package roaring
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 type arrayContainer struct {
@@ -1278,48 +1279,56 @@ func newArrayContainerRange(firstOfRun, lastOfRun int) *arrayContainer {
 	return this
 }
 
-func (ac *arrayContainer) numberOfRuns() (nr int) {
-	n := len(ac.content)
-	var runlen uint16
-	var cur, prev uint16
+func (ac *arrayContainer) numberOfRuns() int {
+	return ac.numberOfRunsUpTo(math.MaxInt)
+}
 
-	switch n {
-	case 0:
-		return 0
-	case 1:
-		return 1
-	default:
-		for i := 1; i < n; i++ {
-			prev = ac.content[i-1]
-			cur = ac.content[i]
+// numberOfRunsUpTo is numberOfRuns, but may stop counting and return
+// a partial count once it exceeds limit. It panics if the counted content
+// is not sorted and deduplicated. It's vectorized on amd64 and arm64
+// (see arrayNumberOfRunsUpTo).
+func (ac *arrayContainer) numberOfRunsUpTo(limit int) int {
+	return arrayNumberOfRunsUpTo(ac.content, limit)
+}
 
-			if cur == prev+1 {
-				runlen++
-			} else {
-				if cur < prev {
-					panic("the fundamental arrayContainer assumption of sorted ac.content was broken")
-				}
-				if cur == prev {
-					panic("the fundamental arrayContainer assumption of deduplicated content was broken")
-				} else {
-					nr++
-					runlen = 0
-				}
+// arrayNumberOfRunsUpToGo continues counting runs of s from the i-th value
+// (i >= 1), given that s[:i] has runs runs. It stops once the count exceeds
+// limit, and panics if s is not sorted and deduplicated.
+func arrayNumberOfRunsUpToGo(s []uint16, i, runs, limit int) int {
+	prev := s[i-1]
+	for _, cur := range s[i:] {
+		if cur != prev+1 {
+			if cur <= prev {
+				arrayNotSortedPanic(prev, cur)
+			}
+			if runs++; runs > limit {
+				return runs
 			}
 		}
-		nr++
+		prev = cur
 	}
-	return
+	return runs
+}
+
+func arrayNotSortedPanic(prev, cur uint16) {
+	if cur == prev {
+		panic("the fundamental arrayContainer assumption of deduplicated content was broken")
+	}
+	panic("the fundamental arrayContainer assumption of sorted ac.content was broken")
 }
 
 // convert to run or array *if needed*
 func (ac *arrayContainer) toEfficientContainer() container {
-	numRuns := ac.numberOfRuns()
-	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
 	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
 	card := ac.getCardinality()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
-	if numRuns <= maxRunsInRunContainer && sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
+	minSize := minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer)
+
+	// with more than minSize/perIntervalRc16Size runs a run container can't be
+	// smaller, so the exact count is not needed (sparse arrays have many runs)
+	numRuns := ac.numberOfRunsUpTo(minSize / perIntervalRc16Size)
+	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
+	if numRuns <= maxRunsInRunContainer && sizeAsRunContainer < minSize {
 		return newRunContainer16FromArrayRuns(ac, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
