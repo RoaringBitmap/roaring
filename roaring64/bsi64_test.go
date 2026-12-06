@@ -493,6 +493,32 @@ func TestParOrDifferentWidths(t *testing.T) {
 	}
 }
 
+// The planes ParOr builds must not share storage with each other or with
+// the inputs: here several target planes come from the same sign plane.
+func TestParOrDoesNotAliasInputs(t *testing.T) {
+	narrow := NewDefaultBSI()
+	narrow.SetValue(1, -1)
+	wide := NewDefaultBSI()
+	wide.SetValue(2, 1<<20)
+
+	target := NewDefaultBSI()
+	target.ParOr(0, narrow, wide)
+	target.SetValue(1, 3)
+
+	gv, ok := target.GetValue(1)
+	assert.True(t, ok)
+	assert.Equal(t, int64(3), gv)
+	gv, ok = target.GetValue(2)
+	assert.True(t, ok)
+	assert.Equal(t, int64(1<<20), gv)
+	gv, ok = narrow.GetValue(1)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-1), gv)
+	gv, ok = wide.GetValue(2)
+	assert.True(t, ok)
+	assert.Equal(t, int64(1<<20), gv)
+}
+
 func TestNewBSIRetainSet(t *testing.T) {
 
 	bsi := setup()
