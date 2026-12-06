@@ -3073,32 +3073,27 @@ func (rc *runContainer16) validate() error {
 		}
 	}
 
-	for outeridx := range rc.iv {
-		// The length being stored is the actual length - 1.
-		// So we need to add 1 to get the actual length.
-		// It is not possible to have a run with length 0.
-
-		outerInterval := rc.iv[outeridx]
-		for inneridx := outeridx + 1; inneridx < len(rc.iv); inneridx++ {
-
-			innerInterval := rc.iv[inneridx]
-
-			if outerInterval.equal(innerInterval) {
-				return ErrRunIntervalEqual
-			}
-
-			// only check the start of runs
-			// if the run length overlap the next check will catch that.
-			if outerInterval.start >= innerInterval.start {
-				return ErrRunNonSorted
-			}
-
-			err := isNonContiguousDisjoint(outerInterval, innerInterval)
-			if err != nil {
-				return err
-			}
+	// The checks below are transitive: if each interval is ordered, disjoint
+	// and non-contiguous with the one before it, then every pair is, so one
+	// pass is enough.
+	previous := rc.iv[0]
+	for _, next := range rc.iv[1:] {
+		if previous.equal(next) {
+			return ErrRunIntervalEqual
 		}
 
+		// only check the start of runs
+		// if the run length overlap the next check will catch that.
+		if previous.start >= next.start {
+			return ErrRunNonSorted
+		}
+
+		err := isNonContiguousDisjoint(previous, next)
+		if err != nil {
+			return err
+		}
+
+		previous = next
 	}
 	// A run container need not be the smallest encoding of its values: operations such as
 	// AddOffset can produce run containers that runOptimize would convert.
