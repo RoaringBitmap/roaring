@@ -224,6 +224,35 @@ func assertAggregation(t *testing.T, expected uint64, aggr func(bitmaps ...*Bitm
 	}
 }
 
+func TestParOrHighKeys(t *testing.T) {
+	for _, tc := range []struct {
+		parallelism int
+		keyRange    uint64
+	}{
+		{1, 6},
+		{4, 18},
+		{8, 66},
+		{0, 4*uint64(defaultWorkerCount) + 2},
+	} {
+		// Also exercise delegation to the 32-bit ParOr within one high key.
+		for _, shift := range []uint{16, 32} {
+			for _, high := range []uint64{^uint64(0) >> shift, (^uint64(0) >> shift) - 1} {
+				t.Run(fmt.Sprintf("par%d/shift%d/high%d", tc.parallelism, shift, high), func(t *testing.T) {
+					low := high - tc.keyRange + 1
+					a := BitmapOf(low<<shift|1, high<<shift|1)
+					b := BitmapOf(low<<shift|2, high<<shift|2)
+					expected := FastOr(a, b)
+					result := ParOr(tc.parallelism, a, b)
+					assert.True(t, result.Equals(expected))
+					assert.Equal(t, expected.GetCardinality(), result.GetCardinality())
+					assert.Equal(t, expected.Stats().Containers, result.Stats().Containers)
+					assert.NoError(t, result.Validate())
+				})
+			}
+		}
+	}
+}
+
 func TestParAggregations(t *testing.T) {
 	for _, p := range [...]int{0, 1, 2, 4} {
 		//andFunc := func(bitmaps ...*Bitmap) *Bitmap {
