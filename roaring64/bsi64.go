@@ -1248,9 +1248,13 @@ func (b *BSI) ParOr(parallelism int, bsis ...*BSI) {
 		}
 	}
 
-	// Make sure we have enough bit slices
+	// Make sure we have enough bit slices. The last plane is the sign, so
+	// widening sign-extends: each new plane is a copy of the old sign plane.
 	for bits > len(b.bA) {
 		bm := Bitmap{}
+		if n := len(b.bA); n > 0 {
+			bm.Or(&b.bA[n-1])
+		}
 		bm.RunOptimize()
 		b.bA = append(b.bA, bm)
 	}
@@ -1261,10 +1265,9 @@ func (b *BSI) ParOr(parallelism int, bsis ...*BSI) {
 		for _, x := range bsis {
 			if len(x.bA) > i {
 				a[i] = append(a[i], &x.bA[i])
-			} else {
-				if b.runOptimized {
-					a[i][0].RunOptimize()
-				}
+			} else if len(x.bA) > 0 {
+				// Sign-extend a narrower BSI with its sign plane.
+				a[i] = append(a[i], &x.bA[len(x.bA)-1])
 			}
 		}
 	}

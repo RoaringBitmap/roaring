@@ -460,6 +460,65 @@ func TestParOr(t *testing.T) {
 	assert.Equal(t, uint64(200), bsi1.eBM.GetCardinality())
 }
 
+func TestParOrDifferentWidths(t *testing.T) {
+	values := map[uint64]int64{1: 1000, 2: -1, 3: 1, 4: -1000}
+	inputs := make([]*BSI, 0, len(values))
+	for _, col := range []uint64{1, 2, 3, 4} {
+		in := NewDefaultBSI()
+		in.SetValue(col, values[col])
+		inputs = append(inputs, in)
+	}
+
+	for _, runOptimized := range []bool{false, true} {
+		for _, order := range [][]int{{0, 1, 2, 3}, {3, 2, 1, 0}, {1, 2, 0, 3}} {
+			target := NewDefaultBSI()
+			target.SetValue(5, -2) // narrow and negative: needs sign extension
+			if runOptimized {
+				target.RunOptimize()
+			}
+			bsis := make([]*BSI, len(order))
+			for i, j := range order {
+				bsis[i] = inputs[j]
+			}
+			target.ParOr(0, bsis...)
+			for col, want := range values {
+				gv, ok := target.GetValue(col)
+				assert.True(t, ok)
+				assert.Equal(t, want, gv, "column %d, order %v, runOptimized %v", col, order, runOptimized)
+			}
+			gv, ok := target.GetValue(5)
+			assert.True(t, ok)
+			assert.Equal(t, int64(-2), gv, "column 5, order %v, runOptimized %v", order, runOptimized)
+		}
+	}
+}
+
+// The planes ParOr builds must not share storage with each other or with
+// the inputs: here several target planes come from the same sign plane.
+func TestParOrDoesNotAliasInputs(t *testing.T) {
+	narrow := NewDefaultBSI()
+	narrow.SetValue(1, -1)
+	wide := NewDefaultBSI()
+	wide.SetValue(2, 1<<20)
+
+	target := NewDefaultBSI()
+	target.ParOr(0, narrow, wide)
+	target.SetValue(1, 3)
+
+	gv, ok := target.GetValue(1)
+	assert.True(t, ok)
+	assert.Equal(t, int64(3), gv)
+	gv, ok = target.GetValue(2)
+	assert.True(t, ok)
+	assert.Equal(t, int64(1<<20), gv)
+	gv, ok = narrow.GetValue(1)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-1), gv)
+	gv, ok = wide.GetValue(2)
+	assert.True(t, ok)
+	assert.Equal(t, int64(1<<20), gv)
+}
+
 func TestNewBSIRetainSet(t *testing.T) {
 
 	bsi := setup()

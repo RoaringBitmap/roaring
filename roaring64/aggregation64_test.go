@@ -253,6 +253,14 @@ func TestParOrHighKeys(t *testing.T) {
 	}
 }
 
+func TestParOrSingleInputIsCopy(t *testing.T) {
+	a := BitmapOf(1, 2)
+	result := ParOr(0, a, New())
+	result.Add(3)
+	assert.False(t, a.Contains(3))
+	assert.Equal(t, uint64(2), a.GetCardinality())
+}
+
 func TestParAggregations(t *testing.T) {
 	for _, p := range [...]int{0, 1, 2, 4} {
 		//andFunc := func(bitmaps ...*Bitmap) *Bitmap {
