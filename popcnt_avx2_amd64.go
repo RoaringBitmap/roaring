@@ -27,6 +27,9 @@ func _popcntOrSliceAVX2(s, m []uint64) uint64
 //go:noescape
 func _popcntXorSliceAVX2(s, m []uint64) uint64
 
+//go:noescape
+func _popcntRunStartsAVX2(s []uint64) uint64
+
 // useAVX2 selects the AVX2 assembly implementations when the running CPU
 // supports AVX2. It is evaluated once at package initialization.
 var useAVX2 = _hasAVX2()
@@ -79,4 +82,14 @@ func popcntXorSlice(s, m []uint64) uint64 {
 		return _popcntXorSliceAVX2(s, m)
 	}
 	return popcntXorSliceGo(s, m)
+}
+
+func popcntRunStarts(s []uint64) uint64 {
+	if useAVX512Popcnt {
+		return popcntRunStartsAVX512(s)
+	}
+	if useAVX2 {
+		return _popcntRunStartsAVX2(s)
+	}
+	return popcntRunStartsGo(s)
 }

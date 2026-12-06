@@ -127,3 +127,10 @@ func TestAVX2PopcntDifferential(t *testing.T) {
 		}
 	}
 }
+
+func TestPopcntRunStartsAVX2(t *testing.T) {
+	if !useAVX2 {
+		t.Skip("AVX2 not available on this CPU")
+	}
+	testPopcntRunStartsKernel(t, _popcntRunStartsAVX2)
+}

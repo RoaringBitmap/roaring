@@ -338,3 +338,72 @@ masktailloop:
 maskdone:
 	MOVD R2, ret+48(FP)
 	RET
+
+// func _popcntRunStartsNEON(s []uint64) uint64
+// Returns the number of run starts (set bits whose preceding bit is clear) in
+// s[1:], i.e. the sum of popcount(s[i] &^ (s[i]<<1 | s[i-1]>>63)) for i >= 1;
+// s[0] only provides the carry into s[1]. Same structure as
+// _popcntMaskSliceNEON, with the mask built from the words themselves: the
+// previous words s[i-1:i+7] are an unaligned load one word back, so the carry
+// of each word is a plain lane-wise shift (VUSHR $63) and no cross-lane shuffle
+// is needed. Run starts are counted by bitmap containers (numberOfRuns).
+TEXT ·_popcntRunStartsNEON(SB), NOSPLIT, $0-32
+	MOVD s_base+0(FP), R1          // R1 = &s[i-1], previous words
+	MOVD s_len+8(FP), R5
+	MOVD $0, R2
+	CBZ R5, rsdone
+	SUB $1, R5, R5                 // R5 = words to count
+	ADD $8, R1, R0                 // R0 = &s[i]
+	VEOR V15.B16, V15.B16, V15.B16 // V15 = 0, the "insert" source for VBIT
+	VEOR V17.B16, V17.B16, V17.B16
+	LSR $3, R5, R3
+	CBZ R3, rstail
+rsblock:
+	MOVD INNERMAX, R4
+	CMP R4, R3
+	BHS rsinner
+	MOVD R3, R4
+rsinner:
+	SUB R4, R3, R3
+	ZEROPART
+rsloop:
+	VLD1.P 64(R0), [V0.D2, V1.D2, V2.D2, V3.D2]
+	VLD1.P 64(R1), [V4.D2, V5.D2, V6.D2, V7.D2]
+	VUSHR $63, V4.D2, V4.D2        // carry of each word
+	VUSHR $63, V5.D2, V5.D2
+	VUSHR $63, V6.D2, V6.D2
+	VUSHR $63, V7.D2, V7.D2
+	VSHL $1, V0.D2, V8.D2
+	VSHL $1, V1.D2, V9.D2
+	VSHL $1, V2.D2, V10.D2
+	VSHL $1, V3.D2, V11.D2
+	VORR V8.B16, V4.B16, V4.B16    // V4 = s<<1 | carry
+	VORR V9.B16, V5.B16, V5.B16
+	VORR V10.B16, V6.B16, V6.B16
+	VORR V11.B16, V7.B16, V7.B16
+	VBIT V4.B16, V15.B16, V0.B16   // V0 = s &^ (s<<1 | carry)
+	VBIT V5.B16, V15.B16, V1.B16
+	VBIT V6.B16, V15.B16, V2.B16
+	VBIT V7.B16, V15.B16, V3.B16
+	FOLD4
+	SUBS $1, R4, R4
+	BNE rsloop
+	DRAIN
+	CBNZ R3, rsblock
+	REDUCE
+rstail:
+	AND $7, R5, R5
+	CBZ R5, rsdone
+rstailloop:
+	MOVD.P 8(R0), R6
+	MOVD.P 8(R1), R7
+	LSR $63, R7, R7
+	ORR R6<<1, R7, R7
+	BIC R7, R6, R6                 // s &^ (s<<1 | carry), one word
+	FMOVD R6, F0
+	TAILWORD
+	SUBS $1, R5, R5
+	BNE rstailloop
+rsdone:
+	MOVD R2, ret+24(FP)
+	RET
