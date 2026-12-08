@@ -15,10 +15,14 @@
 //   - 0 if s[i] <= s[i-1], i.e. the content is not sorted and deduplicated.
 //     A running VUMIN of t catches it (the caller then panics, as the scalar
 //     version does).
+// The main loop processes 4 vectors at a time into 4 independent counters,
+// as with a single counter each vector would wait for the previous
+// subtraction (~2x slower on M3). For the same reason the 4 differences are
+// reduced by VUMIN pairwise before the running minimum.
 // Every CHUNK vectors the lane counters are summed by VUADDLV and the minimum
 // is checked, so that counting can stop early once the number of runs
-// exceeds limit. A lane counter grows by at most CHUNK per chunk, so it can't
-// overflow.
+// exceeds limit. Lane counters together grow by at most CHUNK per chunk, so
+// they can't overflow.
 
 #define CHUNK $32
 
@@ -42,24 +46,57 @@ chunk:
 	CSEL LT, R2, R6, R6    // vectors in this chunk
 	SUB  R6, R2, R2
 	LSL  $3, R6, R7        // values in this chunk
-	VEOR V28.B16, V28.B16, V28.B16 // continuation counters
+	VEOR V24.B16, V24.B16, V24.B16 // continuation counters
+	CMP  $4, R6
+	BLT  loop1
+	VEOR V25.B16, V25.B16, V25.B16 // more counters for 4 vectors at a time
+	VEOR V26.B16, V26.B16, V26.B16
+	VEOR V27.B16, V27.B16, V27.B16
 
-loop:
+loop4: // 4 vectors at a time into independent counters
+	VLD1.P 64(R1), [V0.H8, V1.H8, V2.H8, V3.H8]
+	VLD1.P 64(R0), [V4.H8, V5.H8, V6.H8, V7.H8]
+	VUQSUB V4.H8, V0.H8, V0.H8
+	VUQSUB V5.H8, V1.H8, V1.H8
+	VUQSUB V6.H8, V2.H8, V2.H8
+	VUQSUB V7.H8, V3.H8, V3.H8
+	VCMEQ V31.H8, V0.H8, V4.H8
+	VCMEQ V31.H8, V1.H8, V5.H8
+	VCMEQ V31.H8, V2.H8, V6.H8
+	VCMEQ V31.H8, V3.H8, V7.H8
+	VSUB  V4.H8, V24.H8, V24.H8
+	VSUB  V5.H8, V25.H8, V25.H8
+	VSUB  V6.H8, V26.H8, V26.H8
+	VSUB  V7.H8, V27.H8, V27.H8
+	VUMIN V1.H8, V0.H8, V0.H8
+	VUMIN V3.H8, V2.H8, V2.H8
+	VUMIN V2.H8, V0.H8, V0.H8
+	VUMIN V0.H8, V30.H8, V30.H8
+	SUB   $4, R6, R6
+	CMP   $4, R6
+	BGE   loop4
+	VADD  V25.H8, V24.H8, V24.H8
+	VADD  V27.H8, V26.H8, V26.H8
+	VADD  V26.H8, V24.H8, V24.H8
+	CBZ   R6, sum
+
+loop1:
 	VLD1.P 16(R1), [V0.H8]
-	VLD1.P 16(R0), [V1.H8]
-	VUQSUB V1.H8, V0.H8, V2.H8
-	VCMEQ V31.H8, V2.H8, V3.H8
-	VSUB  V3.H8, V28.H8, V28.H8
-	VUMIN V2.H8, V30.H8, V30.H8
+	VLD1.P 16(R0), [V4.H8]
+	VUQSUB V4.H8, V0.H8, V0.H8
+	VCMEQ V31.H8, V0.H8, V4.H8
+	VSUB  V4.H8, V24.H8, V24.H8
+	VUMIN V0.H8, V30.H8, V30.H8
 	SUBS  $1, R6, R6
-	BNE   loop
+	BNE   loop1
 
+sum:
 	// a zero difference means the content is not sorted and deduplicated
 	VUMINV V30.H8, V3
 	VMOV   V3.H[0], R8
 	CBZ    R8, unsorted
 
-	VUADDLV V28.H8, V28
+	VUADDLV V24.H8, V28
 	VMOV  V28.S[0], R8
 	ADD   R7, R4, R4
 	SUB   R8, R4, R4       // breaks += values - continuations
