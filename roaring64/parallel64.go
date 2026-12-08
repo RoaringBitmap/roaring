@@ -259,8 +259,7 @@ func iorOnRange(ra1, ra2 *roaringArray64, start, last uint32) *roaringArray64 {
 				}
 				key1 = ra1.getKeyAtIndex(idx1)
 			} else if key1 > key2 {
-				ra1.insertNewKeyValueAt(idx1, key2, ra2.getContainerAtIndex(idx2))
-				ra1.needCopyOnWrite[idx1] = true
+				ra1.insertNewKeyValueAt(idx1, key2, ra2.getContainerAtIndex(idx2).Clone())
 				idx2++
 				idx1++
 				length1++
