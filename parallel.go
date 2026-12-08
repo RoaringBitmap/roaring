@@ -237,7 +237,7 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 		if len(ck.containers) == 1 {
 			resultChan <- keyedContainer{
 				ck.key,
-				ck.containers[0],
+				ck.containers[0].clone(), // the result must not share it with the input
 				idx,
 			}
 			pool.Put(ck.containers[:0])
@@ -574,8 +574,14 @@ func lazyIOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 				}
 				key1 = ra1.getKeyAtIndex(idx1)
 			} else if key1 > key2 {
-				ra1.insertNewKeyValueAt(idx1, key2, ra2.getContainerAtIndex(idx2))
-				ra1.needCopyOnWrite[idx1] = true
+				// like appendCopy: share the container only if ra2 already marks it
+				c2 := ra2.getContainerAtIndex(idx2)
+				shared := ra2.needsCopyOnWrite(idx2)
+				if !shared {
+					c2 = c2.clone()
+				}
+				ra1.insertNewKeyValueAt(idx1, key2, c2)
+				ra1.needCopyOnWrite[idx1] = shared
 				idx2++
 				idx1++
 				length1++

@@ -327,18 +327,10 @@ func (ra *roaringArray) getContainerAtIndex(i int) container {
 }
 
 func (ra *roaringArray) getFastContainerAtIndex(i int, needsWriteable bool) container {
-	c := ra.getContainerAtIndex(i)
-	switch t := c.(type) {
-	case *arrayContainer:
-		c = t.toBitmapContainer()
-	case *runContainer16:
-		if !t.isFull() {
-			c = t.toBitmapContainer()
-		}
-	case *bitmapContainer:
-		if needsWriteable && ra.needCopyOnWrite[i] {
-			c = ra.containers[i].clone()
-		}
+	c := toBitmapContainer(ra.getContainerAtIndex(i))
+	if needsWriteable && ra.needCopyOnWrite[i] && c == ra.containers[i] {
+		// a bitmap container or a full run container is returned as is: copy it
+		c = c.clone()
 	}
 	return c
 }
