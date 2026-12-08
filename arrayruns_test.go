@@ -80,23 +80,36 @@ func testArrayNumberOfRunsUpTo(t *testing.T) {
 // testArrayRunBreaksKernel checks a vectorized kernel directly (the wrappers fall
 // back to the scalar count on its "not sorted" result, which would hide errors):
 // it must return the exact number of run breaks in the full vectors of width
-// values (unless it stops early beyond limit), and -1 only if the content is not
-// sorted and deduplicated there.
-func testArrayRunBreaksKernel(t *testing.T, kernel func(s []uint16, limit int) int, width int) {
+// values, or in all values if tail is set (unless it stops early beyond limit),
+// and -1 only if the content is not sorted and deduplicated there. Kernels which
+// count the tail need more than width values.
+func testArrayRunBreaksKernel(t *testing.T, kernel func(s []uint16, limit int) int, width int, tail bool) {
+	counted := func(s []uint16) int { // the number of values counted by the kernel
+		if tail {
+			return len(s)
+		}
+		return 1 + (len(s)-1)/width*width
+	}
 	breaksRef := func(s []uint16) int {
 		if len(s) == 0 {
 			return 0
 		}
-		end := 1 + (len(s)-1)/width*width
-		return arrayNumberOfRunsRef(s[:end]) - 1
+		return arrayNumberOfRunsRef(s[:counted(s)]) - 1
+	}
+	minLen := 1
+	if tail {
+		minLen = width + 1
 	}
 	r := rand.New(rand.NewSource(1))
 	for iter := 0; iter < 3000; iter++ {
-		n := 1 + iter%(4*width)
+		n := minLen + iter%(4*width)
 		if iter >= 1000 {
-			n = 1 + r.Intn(arrayDefaultMaxSize)
+			n = minLen + r.Intn(arrayDefaultMaxSize-minLen+1)
 		}
 		s := randomRunsArray(r, n, 1+r.Intn(8))
+		if len(s) < minLen {
+			continue // randomRunsArray may return fewer values near the end of the range
+		}
 		want := breaksRef(s)
 		require.Equal(t, want, kernel(s, math.MaxInt), "iter %d, n %d", iter, len(s))
 		for _, limit := range []int{0, want / 2, want, want + 1} {
@@ -108,9 +121,12 @@ func testArrayRunBreaksKernel(t *testing.T, kernel func(s []uint16, limit int) i
 			}
 		}
 	}
-	for n := 2; n < 4*width; n++ {
+	for n := max(2, minLen); n < 5*width; n++ {
 		s := randomRunsArray(r, n, 3)
-		end := 1 + (len(s)-1)/width*width
+		if len(s) < minLen {
+			continue
+		}
+		end := counted(s)
 		for i := 1; i < len(s); i++ {
 			bad := append([]uint16(nil), s...)
 			bad[i] = bad[i-1] // duplicate

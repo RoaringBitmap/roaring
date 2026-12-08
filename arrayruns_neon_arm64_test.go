@@ -15,5 +15,5 @@ func TestArrayNumberOfRunsUpToNEON(t *testing.T) {
 }
 
 func TestArrayRunBreaksNEON(t *testing.T) {
-	testArrayRunBreaksKernel(t, _arrayRunBreaksNEON, 8)
+	testArrayRunBreaksKernel(t, _arrayRunBreaksNEON, 8, false)
 }
