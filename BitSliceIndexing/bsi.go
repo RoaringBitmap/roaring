@@ -877,7 +877,10 @@ func (b *BSI) Clone() *BSI {
 
 // Add - In-place sum the contents of another BSI with this BSI, column wise.
 func (b *BSI) Add(other *BSI) {
-
+	if other == b {
+		// addDigit changes and appends to b.bA while the loop below reads other.bA
+		other = b.Clone()
+	}
 	b.eBM.Or(other.eBM)
 	for i := 0; i < len(other.bA); i++ {
 		b.addDigit(other.bA[i], i)
