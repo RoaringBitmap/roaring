@@ -112,7 +112,6 @@ func FromDense(bitmap []uint64, doCopy bool) *Bitmap {
 			needCopyOnWrite: make([]bool, 0, sz),
 		},
 	}
-	rb.highlowcontainer.initCopyOnWriteGeneration()
 	rb.FromDense(bitmap, doCopy)
 	return rb
 }
@@ -2169,7 +2168,7 @@ func Flip(bm *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 	lbLast := uint32(lowbits(uint32(rangeEnd - 1)))
 
 	// copy the containers before the active area
-	answer.highlowcontainer.appendCopiesUntil(bm.highlowcontainer, uint16(hbStart))
+	answer.highlowcontainer.appendCopiesUntil(&bm.highlowcontainer, uint16(hbStart))
 
 	var max uint32 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
@@ -2198,7 +2197,7 @@ func Flip(bm *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 		}
 	}
 	// copy the containers after the active area.
-	answer.highlowcontainer.appendCopiesAfter(bm.highlowcontainer, uint16(hbLast))
+	answer.highlowcontainer.appendCopiesAfter(&bm.highlowcontainer, uint16(hbLast))
 
 	return answer
 }

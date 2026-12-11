@@ -388,9 +388,7 @@ func (ra *roaringArray) frozenView(buf []byte) error {
 	ra.containers = containers
 	ra.needCopyOnWrite = needCOW
 	ra.copyOnWrite = true
-	ra.copyOnWriteGeneration = new(uint64)
-	ra.lastCleanGeneration = 0
-	ra.dirtyCopyOnWriteGeneration()
+	ra.maybeShared = nCont != 0
 
 	return nil
 }

@@ -166,8 +166,7 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 			make([]container, 0, expectedKeys),
 			make([]bool, 0, expectedKeys),
 			false,
-			nil,
-			0,
+			false,
 		},
 	}
 	for i := range keys {
@@ -176,7 +175,6 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 		}
 	}
 
-	answer.highlowcontainer.initCopyOnWriteGeneration()
 	bitmapChan <- answer
 }
 
@@ -447,14 +445,13 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 		},
 	}
 
-	result.highlowcontainer.initCopyOnWriteGeneration()
 	resultOffset := 0
 	for _, chunk := range chunks {
 		copy(result.highlowcontainer.containers[resultOffset:], chunk.containers)
 		copy(result.highlowcontainer.keys[resultOffset:], chunk.keys)
 		copy(result.highlowcontainer.needCopyOnWrite[resultOffset:], chunk.needCopyOnWrite)
-		if chunk.mayNeedCopyOnWrite() {
-			result.highlowcontainer.dirtyCopyOnWriteGeneration()
+		if chunk.maybeShared {
+			result.highlowcontainer.maybeShared = true
 		}
 		resultOffset += chunk.size()
 	}
