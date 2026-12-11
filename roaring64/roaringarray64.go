@@ -208,6 +208,8 @@ func (ra *roaringArray64) cloneCopyOnWriteContainers() {
 			ra.containers[i] = ra.containers[i].Clone()
 			ra.needCopyOnWrite[i] = false
 		}
+		// Even an unshared bucket may contain buffer-backed containers.
+		ra.containers[i].CloneCopyOnWriteContainers()
 	}
 }
 

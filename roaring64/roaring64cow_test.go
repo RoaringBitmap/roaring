@@ -1,14 +1,15 @@
 package roaring64
 
 import (
-	"bytes"
 	"log"
 	"math/rand"
 	"strconv"
 	"testing"
 
+	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/bits-and-blooms/bitset"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIssue386(t *testing.T) {
@@ -1752,21 +1753,61 @@ func TestFlipVerySmallCOW(t *testing.T) {
 }
 
 func TestCloneCOWContainers(t *testing.T) {
-	rb := NewBitmap()
-	rb.AddRange(uint64(0), uint64(3000))
-	buf := &bytes.Buffer{}
-	rb.WriteTo(buf)
+	src := roaring.BitmapOf(1, 7, 65535) // array container
+	for i := uint32(0); i < 10000; i += 2 {
+		src.Add(1<<16 | i) // bitmap container
+	}
+	src.AddRange(2<<16, 2<<16+1000) // run container
+	src.RunOptimize()
 
-	//newRb1 := NewBitmap()
-	//newRb1.FromBuffer(buf.Bytes())
-	//newRb1.CloneCopyOnWriteContainers()
+	for _, route := range []string{"FromUnsafeBytes", "FromBuffer32", "FromUnsafeBytes32"} {
+		t.Run(route+"/shared=false", func(t *testing.T) {
+			want := Roaring32AsRoaring64(src.Clone())
+			var rb *Bitmap
+			var data []byte
+			var err error
+			if route == "FromUnsafeBytes" {
+				want.Or(roaring32AsRoaring64(src.Clone(), 1))
+				want.Or(roaring32AsRoaring64(src.Clone(), maxUint32))
+				data, err = want.ToBytes()
+				require.NoError(t, err)
+				rb = New()
+				_, err = rb.FromUnsafeBytes(data)
+			} else {
+				data, err = src.ToBytes()
+				require.NoError(t, err)
+				inner := roaring.New()
+				if route == "FromBuffer32" {
+					_, err = inner.FromBuffer(data)
+				} else {
+					_, err = inner.FromUnsafeBytes(data)
+				}
+				rb = Roaring32AsRoaring64(inner)
+			}
+			require.NoError(t, err)
+			require.NoError(t, rb.Validate())
+			original := append([]byte(nil), data...)
 
-	rb2 := NewBitmap()
-	rb2.AddRange(uint64(3000), uint64(6000))
-	buf.Reset()
-	rb2.WriteTo(buf)
+			// A new inner chunk does not detach the untouched chunks.
+			rb.Add(3<<16 | 1)
+			want.Add(3<<16 | 1)
+			sibling := rb.Clone()
+			sibling.CloneCopyOnWriteContainers()
+			rb.CloneCopyOnWriteContainers()
+			require.Equal(t, original, data, "detaching or modifying a bitmap changed its backing buffer")
 
-	//assert.EqualValues(t, rb.ToArray(), newRb1.ToArray())
+			for i := range data {
+				data[i] = 0xff
+			}
+			require.NoError(t, rb.Validate())
+			require.True(t, rb.Equals(want), "detached bitmap changed after overwriting its backing buffer")
+			require.NoError(t, sibling.Validate())
+			require.True(t, sibling.Equals(want), "detached sibling changed after overwriting its backing buffer")
+			require.False(t, rb.GetCopyOnWrite())
+			rb.Remove(7)
+			require.True(t, sibling.Contains(7), "detaching a bitmap broke copy-on-write isolation")
+		})
+	}
 }
 
 // TestOrCOWSharedContainer verifies that in-place Or on a CoW-cloned bitmap
