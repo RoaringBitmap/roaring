@@ -1,8 +1,6 @@
 module github.com/RoaringBitmap/roaring/v2
 
-go 1.24.0
-
-toolchain go1.24.4
+go 1.27
 
 require (
 	github.com/bits-and-blooms/bitset v1.24.4
