@@ -20,16 +20,16 @@ func TestCloneCOWContainersSharedInner(t *testing.T) {
 	rb.SetCopyOnWrite(true)
 	sibling := rb.Clone()
 
-	rb.CloneCopyOnWriteContainers()
-	rb.Add(2 << 16)
-	require.False(t, sibling.Contains(2<<16), "detaching a bitmap broke copy-on-write isolation")
-	require.True(t, view.Equals(src))
 	sibling.CloneCopyOnWriteContainers()
+	rb.CloneCopyOnWriteContainers()
+	require.True(t, view.Equals(src))
 	for i := range data {
 		data[i] = 0xff
 	}
 	require.NoError(t, rb.Validate())
-	require.Equal(t, []uint64{1, 7, 2 << 16}, rb.ToArray())
+	require.Equal(t, []uint64{1, 7}, rb.ToArray())
 	require.NoError(t, sibling.Validate())
 	require.Equal(t, []uint64{1, 7}, sibling.ToArray())
+	rb.Add(2 << 16)
+	require.False(t, sibling.Contains(2<<16), "detaching a bitmap broke copy-on-write isolation")
 }

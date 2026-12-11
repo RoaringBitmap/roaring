@@ -166,6 +166,8 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 			make([]container, 0, expectedKeys),
 			make([]bool, 0, expectedKeys),
 			false,
+			nil,
+			0,
 		},
 	}
 	for i := range keys {
@@ -174,6 +176,7 @@ func appenderRoutine(bitmapChan chan<- *Bitmap, resultChan <-chan keyedContainer
 		}
 	}
 
+	answer.highlowcontainer.initCopyOnWriteGeneration()
 	bitmapChan <- answer
 }
 
@@ -444,11 +447,15 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 		},
 	}
 
+	result.highlowcontainer.initCopyOnWriteGeneration()
 	resultOffset := 0
 	for _, chunk := range chunks {
 		copy(result.highlowcontainer.containers[resultOffset:], chunk.containers)
 		copy(result.highlowcontainer.keys[resultOffset:], chunk.keys)
 		copy(result.highlowcontainer.needCopyOnWrite[resultOffset:], chunk.needCopyOnWrite)
+		if chunk.mayNeedCopyOnWrite() {
+			result.highlowcontainer.dirtyCopyOnWriteGeneration()
+		}
 		resultOffset += chunk.size()
 	}
 
@@ -498,14 +505,14 @@ func lazyOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 		for key1 <= last && key2 <= last {
 
 			if key1 < key2 {
-				answer.appendCopy(*ra1, idx1)
+				answer.appendCopy(ra1, idx1)
 				idx1++
 				if idx1 == length1 {
 					break
 				}
 				key1 = ra1.getKeyAtIndex(idx1)
 			} else if key1 > key2 {
-				answer.appendCopy(*ra2, idx2)
+				answer.appendCopy(ra2, idx2)
 				idx2++
 				if idx2 == length2 {
 					break
@@ -530,7 +537,7 @@ func lazyOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 	if idx2 < length2 {
 		key2 = ra2.getKeyAtIndex(idx2)
 		for key2 <= last {
-			answer.appendCopy(*ra2, idx2)
+			answer.appendCopy(ra2, idx2)
 			idx2++
 			if idx2 == length2 {
 				break
@@ -542,7 +549,7 @@ func lazyOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 	if idx1 < length1 {
 		key1 = ra1.getKeyAtIndex(idx1)
 		for key1 <= last {
-			answer.appendCopy(*ra1, idx1)
+			answer.appendCopy(ra1, idx1)
 			idx1++
 			if idx1 == length1 {
 				break
@@ -581,7 +588,9 @@ func lazyIOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 					c2 = c2.clone()
 				}
 				ra1.insertNewKeyValueAt(idx1, key2, c2)
-				ra1.needCopyOnWrite[idx1] = shared
+				if shared {
+					ra1.setNeedsCopyOnWrite(idx1)
+				}
 				idx2++
 				idx1++
 				length1++
@@ -608,7 +617,7 @@ func lazyIOrOnRange(ra1, ra2 *roaringArray, start, last uint16) *roaringArray {
 	if idx2 < length2 {
 		key2 = ra2.getKeyAtIndex(idx2)
 		for key2 <= last {
-			ra1.appendCopy(*ra2, idx2)
+			ra1.appendCopy(ra2, idx2)
 			idx2++
 			if idx2 >= length2 {
 				break

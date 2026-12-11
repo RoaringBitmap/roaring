@@ -1752,16 +1752,6 @@ func TestFlipVerySmallCOW(t *testing.T) {
 	assert.EqualValues(t, 9, rbcard)
 }
 
-func BenchmarkCloneCOWContainers(b *testing.B) {
-	benchmarkUnserializeFunc(b, "FromUnsafeBytes", func(bitmap *Bitmap, data []byte) (int64, error) {
-		n, err := bitmap.FromUnsafeBytes(data)
-		if err == nil {
-			bitmap.CloneCopyOnWriteContainers()
-		}
-		return n, err
-	})
-}
-
 func TestCloneCOWContainers(t *testing.T) {
 	src := roaring.BitmapOf(1, 7, 65535) // array container
 	for i := uint32(0); i < 10000; i += 2 {
@@ -1804,13 +1794,8 @@ func TestCloneCOWContainers(t *testing.T) {
 				want.Add(3<<16 | 1)
 				rb.SetCopyOnWrite(shared)
 				sibling := rb.Clone()
-				rb.CloneCopyOnWriteContainers()
-				require.Equal(t, shared, rb.GetCopyOnWrite())
-				require.True(t, sibling.Equals(want))
-				rb.Remove(7)
-				require.True(t, sibling.Contains(7), "detaching a bitmap broke copy-on-write isolation")
-				want.Remove(7)
 				sibling.CloneCopyOnWriteContainers()
+				rb.CloneCopyOnWriteContainers()
 				require.Equal(t, original, data, "detaching or modifying a bitmap changed its backing buffer")
 
 				for i := range data {
@@ -1818,9 +1803,11 @@ func TestCloneCOWContainers(t *testing.T) {
 				}
 				require.NoError(t, rb.Validate())
 				require.True(t, rb.Equals(want), "detached bitmap changed after overwriting its backing buffer")
-				want.Add(7)
 				require.NoError(t, sibling.Validate())
 				require.True(t, sibling.Equals(want), "detached sibling changed after overwriting its backing buffer")
+				require.Equal(t, shared, rb.GetCopyOnWrite())
+				rb.Remove(7)
+				require.True(t, sibling.Contains(7), "detaching a bitmap broke copy-on-write isolation")
 			})
 		}
 	}

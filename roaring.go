@@ -112,6 +112,7 @@ func FromDense(bitmap []uint64, doCopy bool) *Bitmap {
 			needCopyOnWrite: make([]bool, 0, sz),
 		},
 	}
+	rb.highlowcontainer.initCopyOnWriteGeneration()
 	rb.FromDense(bitmap, doCopy)
 	return rb
 }
@@ -1660,7 +1661,7 @@ func (rb *Bitmap) Xor(x2 *Bitmap) {
 		}
 	}
 	if pos1 == length1 {
-		rb.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
+		rb.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
 	}
 }
 
@@ -1704,7 +1705,7 @@ main:
 		}
 	}
 	if pos1 == length1 {
-		rb.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
+		rb.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
 	}
 }
 
@@ -1790,14 +1791,14 @@ main:
 
 		for {
 			if s1 < s2 {
-				answer.highlowcontainer.appendCopy(x1.highlowcontainer, pos1)
+				answer.highlowcontainer.appendCopy(&x1.highlowcontainer, pos1)
 				pos1++
 				if pos1 == length1 {
 					break main
 				}
 				s1 = x1.highlowcontainer.getKeyAtIndex(pos1)
 			} else if s1 > s2 {
-				answer.highlowcontainer.appendCopy(x2.highlowcontainer, pos2)
+				answer.highlowcontainer.appendCopy(&x2.highlowcontainer, pos2)
 				pos2++
 				if pos2 == length2 {
 					break main
@@ -1816,9 +1817,9 @@ main:
 		}
 	}
 	if pos1 == length1 {
-		answer.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
+		answer.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
 	} else if pos2 == length2 {
-		answer.highlowcontainer.appendCopyMany(x1.highlowcontainer, pos1, length1)
+		answer.highlowcontainer.appendCopyMany(&x1.highlowcontainer, pos1, length1)
 	}
 	return answer
 }
@@ -1883,10 +1884,10 @@ func Xor(x1, x2 *Bitmap) *Bitmap {
 			s1 := x1.highlowcontainer.getKeyAtIndex(pos1)
 			s2 := x2.highlowcontainer.getKeyAtIndex(pos2)
 			if s1 < s2 {
-				answer.highlowcontainer.appendCopy(x1.highlowcontainer, pos1)
+				answer.highlowcontainer.appendCopy(&x1.highlowcontainer, pos1)
 				pos1++
 			} else if s1 > s2 {
-				answer.highlowcontainer.appendCopy(x2.highlowcontainer, pos2)
+				answer.highlowcontainer.appendCopy(&x2.highlowcontainer, pos2)
 				pos2++
 			} else {
 				c := x1.highlowcontainer.getContainerAtIndex(pos1).xor(x2.highlowcontainer.getContainerAtIndex(pos2))
@@ -1901,9 +1902,9 @@ func Xor(x1, x2 *Bitmap) *Bitmap {
 		}
 	}
 	if pos1 == length1 {
-		answer.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
+		answer.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
 	} else if pos2 == length2 {
-		answer.highlowcontainer.appendCopyMany(x1.highlowcontainer, pos1, length1)
+		answer.highlowcontainer.appendCopyMany(&x1.highlowcontainer, pos1, length1)
 	}
 	return answer
 }
@@ -1926,7 +1927,7 @@ main:
 			s2 := x2.highlowcontainer.getKeyAtIndex(pos2)
 			for {
 				if s1 < s2 {
-					answer.highlowcontainer.appendCopy(x1.highlowcontainer, pos1)
+					answer.highlowcontainer.appendCopy(&x1.highlowcontainer, pos1)
 					pos1++
 					if pos1 == length1 {
 						break main
@@ -1959,7 +1960,7 @@ main:
 		}
 	}
 	if pos2 == length2 {
-		answer.highlowcontainer.appendCopyMany(x1.highlowcontainer, pos1, length1)
+		answer.highlowcontainer.appendCopyMany(&x1.highlowcontainer, pos1, length1)
 	}
 	return answer
 }

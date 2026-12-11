@@ -423,3 +423,116 @@ func TestClearResetsCopyOnWrite(t *testing.T) {
 		require.True(t, b.Contains(5))
 	}
 }
+
+func TestCOWDetachAfterValueCopyReuse(t *testing.T) {
+	for _, route := range []string{"FromDense", "FromBuffer"} {
+		for _, removal := range []string{"none", "Remove", "RemoveRange"} {
+			t.Run(route+"/"+removal, func(t *testing.T) {
+				words := make([]uint64, 3*bitmapContainerSize)
+				words[0] = 2
+				for i := bitmapContainerSize; i < len(words); i++ {
+					words[i] = 0x5555555555555555
+				}
+				want := FromDense(words, true)
+				rb := want.Clone()
+				rb.RemoveRange(1<<16, 3<<16)
+				prefix := *rb
+				rb.Clear()
+				var data []byte
+				if route == "FromDense" {
+					rb.FromDense(words, false)
+				} else {
+					var err error
+					data, err = want.ToBytes()
+					require.NoError(t, err)
+					_, err = rb.FromBuffer(data)
+					require.NoError(t, err)
+				}
+				require.NoError(t, rb.Validate())
+				require.NoError(t, prefix.Validate())
+				prefix.CloneCopyOnWriteContainers()
+				require.False(t, prefix.highlowcontainer.needsCopyOnWrite(0))
+				wantPrefix := BitmapOf(1)
+				if removal != "none" {
+					if removal == "Remove" {
+						rb.Remove(1)
+					} else {
+						rb.RemoveRange(0, 1<<16)
+					}
+					want.RemoveRange(0, 1<<16)
+					wantPrefix = And(want, cowRangeBitmap(1<<16, 2<<16))
+					prefix.CloneCopyOnWriteContainers()
+					require.False(t, prefix.highlowcontainer.needsCopyOnWrite(0))
+				}
+				rb.CloneCopyOnWriteContainers()
+				clear(words)
+				clear(data)
+				require.NoError(t, prefix.Validate())
+				require.True(t, prefix.Equals(wantPrefix))
+				require.NoError(t, rb.Validate())
+				require.True(t, rb.Equals(want))
+			})
+		}
+	}
+}
+
+func TestCOWDetachSourceAfterMerge(t *testing.T) {
+	for _, op := range []string{"Or", "Xor"} {
+		for _, bulk := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/bulk=%v", op, bulk), func(t *testing.T) {
+				rb := BitmapOf(1)
+				source := BitmapOf(3<<16 | 1)
+				if bulk {
+					rb.Add(2<<16 | 1)
+					source.Add(1<<16 | 1)
+				}
+				rb.SetCopyOnWrite(true)
+				source.SetCopyOnWrite(true)
+				if op == "Or" {
+					rb.Or(source)
+				} else {
+					rb.Xor(source)
+				}
+				source.CloneCopyOnWriteContainers()
+				for _, shared := range source.highlowcontainer.needCopyOnWrite {
+					require.False(t, shared)
+				}
+				rb.CloneCopyOnWriteContainers()
+				for _, shared := range rb.highlowcontainer.needCopyOnWrite {
+					require.False(t, shared)
+				}
+				source.Add(3<<16 | 2)
+				require.False(t, rb.Contains(3<<16|2))
+			})
+		}
+	}
+}
+
+func TestCOWDetachParOrBorrowedInput(t *testing.T) {
+	want := BitmapOf(1, 1<<16|1, 2<<16|1, 3<<16|1, 1<<20|1)
+	data, err := BitmapOf(1<<16 | 1).ToBytes()
+	require.NoError(t, err)
+	input := New()
+	_, err = input.FromBuffer(data)
+	require.NoError(t, err)
+	result := ParOr(1, BitmapOf(1, 3<<16|1), BitmapOf(2<<16|1, 1<<20|1), input)
+	input.CloneCopyOnWriteContainers()
+	result.CloneCopyOnWriteContainers()
+	clear(data)
+	require.NoError(t, result.Validate())
+	require.True(t, result.Equals(want))
+}
+
+func TestCOWDetachGenerationSaturation(t *testing.T) {
+	want := BitmapOf(1, 7)
+	data, err := want.ToBytes()
+	require.NoError(t, err)
+	rb := BitmapOf(1)
+	*rb.highlowcontainer.copyOnWriteGeneration = ^uint64(0)
+	_, err = rb.FromBuffer(data)
+	require.NoError(t, err)
+	rb.CloneCopyOnWriteContainers()
+	clear(data)
+	require.NoError(t, rb.Validate())
+	require.True(t, rb.Equals(want))
+}
