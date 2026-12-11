@@ -99,67 +99,6 @@ func byteSliceAsInterval16Slice(slice []byte) (result []interval16) {
 	return unsafe.Slice((*interval16)(unsafe.Pointer(ptr)), len(slice)/sz)
 }
 
-func byteSliceAsContainerSlice(slice []byte) (result []container) {
-	var c container
-	containerSize := int(unsafe.Sizeof(c))
-	if len(slice) == 0 {
-		return nil
-	}
-	if len(slice)%containerSize != 0 {
-		panic("Slice size should be divisible by unsafe.Sizeof(container)")
-	}
-	ptr := unsafe.SliceData(slice)
-	return unsafe.Slice((*container)(unsafe.Pointer(ptr)), len(slice)/containerSize)
-}
-
-func byteSliceAsBitsetSlice(slice []byte) (result []bitmapContainer) {
-	const bitsetSize = int(unsafe.Sizeof(bitmapContainer{}))
-	if len(slice) == 0 {
-		return nil
-	}
-	if len(slice)%bitsetSize != 0 {
-		panic("Slice size should be divisible by unsafe.Sizeof(bitmapContainer)")
-	}
-	ptr := unsafe.SliceData(slice)
-	return unsafe.Slice((*bitmapContainer)(unsafe.Pointer(ptr)), len(slice)/bitsetSize)
-}
-
-func byteSliceAsArraySlice(slice []byte) (result []arrayContainer) {
-	const arraySize = int(unsafe.Sizeof(arrayContainer{}))
-	if len(slice) == 0 {
-		return nil
-	}
-	if len(slice)%arraySize != 0 {
-		panic("Slice size should be divisible by unsafe.Sizeof(arrayContainer)")
-	}
-	ptr := unsafe.SliceData(slice)
-	return unsafe.Slice((*arrayContainer)(unsafe.Pointer(ptr)), len(slice)/arraySize)
-}
-
-func byteSliceAsRun16Slice(slice []byte) (result []runContainer16) {
-	const run16Size = int(unsafe.Sizeof(runContainer16{}))
-	if len(slice) == 0 {
-		return nil
-	}
-	if len(slice)%run16Size != 0 {
-		panic("Slice size should be divisible by unsafe.Sizeof(runContainer16)")
-	}
-	ptr := unsafe.SliceData(slice)
-	return unsafe.Slice((*runContainer16)(unsafe.Pointer(ptr)), len(slice)/run16Size)
-}
-
-func byteSliceAsBoolSlice(slice []byte) (result []bool) {
-	const boolSize = int(unsafe.Sizeof(true))
-	if len(slice) == 0 {
-		return nil
-	}
-	if len(slice)%boolSize != 0 {
-		panic("Slice size should be divisible by unsafe.Sizeof(bool)")
-	}
-	ptr := unsafe.SliceData(slice)
-	return unsafe.Slice((*bool)(unsafe.Pointer(ptr)), len(slice)/boolSize)
-}
-
 // FrozenView creates a static view of a serialized bitmap stored in buf.
 // It uses CRoaring's frozen bitmap format.
 //
@@ -328,29 +267,13 @@ func (ra *roaringArray) frozenView(buf []byte) error {
 		return ErrFrozenBitmapUnexpectedData
 	}
 
-	var c container
-	containersSz := int(unsafe.Sizeof(c)) * nCont
-	bitsetsSz := int(unsafe.Sizeof(bitmapContainer{})) * nBitmap
-	arraysSz := int(unsafe.Sizeof(arrayContainer{})) * nArray
-	runsSz := int(unsafe.Sizeof(runContainer16{})) * nRun
-	needCOWSz := int(unsafe.Sizeof(true)) * nCont
-
-	bitmapArenaSz := containersSz + bitsetsSz + arraysSz + runsSz + needCOWSz
-	bitmapArena := make([]byte, bitmapArenaSz)
-
-	containers := byteSliceAsContainerSlice(bitmapArena[:containersSz])
-	bitmapArena = bitmapArena[containersSz:]
-
-	bitsets := byteSliceAsBitsetSlice(bitmapArena[:bitsetsSz])
-	bitmapArena = bitmapArena[bitsetsSz:]
-
-	arrays := byteSliceAsArraySlice(bitmapArena[:arraysSz])
-	bitmapArena = bitmapArena[arraysSz:]
-
-	runs := byteSliceAsRun16Slice(bitmapArena[:runsSz])
-	bitmapArena = bitmapArena[runsSz:]
-
-	needCOW := byteSliceAsBoolSlice(bitmapArena)
+	// Container metadata contains pointers and must be allocated in GC-scanned memory.
+	// The payload slices below still refer directly to the frozen buffer.
+	containers := make([]container, nCont)
+	bitsets := make([]bitmapContainer, nBitmap)
+	arrays := make([]arrayContainer, nArray)
+	runs := make([]runContainer16, nRun)
+	needCOW := make([]bool, nCont)
 
 	iBitset, iArray, iRun := 0, 0, 0
 	for i, t := range types {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,4 +208,166 @@ func TestFrozenViewCloneIsModifiable(t *testing.T) {
 	}
 	assert.True(t, clone.Equals(want))
 	assert.NoError(t, clone.Validate())
+}
+
+// A frozen view and bitmaps derived from it must keep their container structs
+// and the backing frozen buffer reachable to the garbage collector.
+func TestFrozenViewCloneKeepsBufferAlive(t *testing.T) {
+	for _, name := range []string{"arrays_only", "bitmaps_only", "runs_only", "mixed"} {
+		t.Run(name, func(t *testing.T) {
+			want := loadPortableFixture(t, name)
+
+			// A strictly read-only view relies on its own containers slice to
+			// keep its concrete container structs alive across GC.
+			view, viewBufCollected := frozenDerivedWithFinalizer(t, name, func(v *Bitmap) *Bitmap {
+				return v
+			})
+			forceGCAndChurn(t)
+			select {
+			case <-viewBufCollected:
+				t.Fatal("frozen buffer collected while view is still live")
+			default:
+			}
+			assert.NoError(t, view.Validate())
+			assert.True(t, view.Equals(want))
+			runtime.KeepAlive(view)
+
+			// A clone allocates its own keys slice, so only its shared
+			// containers keep the backing frozen buffer alive.
+			clone, collected := frozenDerivedWithFinalizer(t, name, (*Bitmap).Clone)
+			forceGCAndChurn(t)
+			select {
+			case <-collected:
+				t.Fatal("frozen buffer collected while clone is still live")
+			default:
+			}
+			assert.NoError(t, clone.Validate())
+			assert.True(t, clone.Equals(want))
+			runtime.KeepAlive(clone)
+		})
+	}
+}
+
+// Derived bitmaps that keep shared containers from a frozen view through
+// copy-on-write operations must keep both the backing buffer and any
+// copy-on-write replacement containers alive across GC.
+func TestFrozenViewDerivedOperationsKeepBufferAlive(t *testing.T) {
+	want := loadPortableFixture(t, "mixed")
+
+	// Static Or copies shared containers from the frozen view into a fresh bitmap.
+	other := BitmapOf(1 << 30)
+	merged, collected := frozenDerivedWithFinalizer(t, "mixed", func(v *Bitmap) *Bitmap {
+		return Or(v, other)
+	})
+	forceGCAndChurn(t)
+	select {
+	case <-collected:
+		t.Fatal("frozen buffer collected while Or result is still live")
+	default:
+	}
+	expected := Or(want, other)
+	assert.NoError(t, merged.Validate())
+	assert.True(t, merged.Equals(expected))
+
+	// Mutate one container of each kind (run: key 0, array: key 1, bitmap: key 2)
+	// while leaving the remaining frozen containers (keys 3..5) shared.
+	mutatedKeys := []uint16{0, 1, 2}
+	for _, key := range mutatedKeys {
+		x := uint32(key)<<16 | 65530
+		merged.Add(x)
+		expected.Add(x)
+	}
+	replacementCollected := make([]<-chan struct{}, 0, len(mutatedKeys))
+	for _, key := range mutatedKeys {
+		c := merged.highlowcontainer.getContainer(key)
+		require.NotNil(t, c)
+		done := make(chan struct{})
+		runtime.SetFinalizer(c, func(any) { close(done) })
+		replacementCollected = append(replacementCollected, done)
+	}
+	forceGCAndChurn(t)
+	select {
+	case <-collected:
+		t.Fatal("frozen buffer collected while partially mutated bitmap is still live")
+	default:
+	}
+	for _, done := range replacementCollected {
+		select {
+		case <-done:
+			t.Fatal("copy-on-write replacement container collected while bitmap is still live")
+		default:
+		}
+	}
+	assert.NoError(t, merged.Validate())
+	assert.True(t, merged.Equals(expected))
+	runtime.KeepAlive(merged)
+}
+
+func loadPortableFixture(t *testing.T, name string) *Bitmap {
+	t.Helper()
+	want := New()
+	portable, err := os.ReadFile("testfrozendata/" + name + ".portable")
+	require.NoError(t, err)
+	_, err = want.FromBuffer(portable)
+	require.NoError(t, err)
+	return want
+}
+
+//go:noinline
+func frozenDerivedWithFinalizer(t *testing.T, name string, derive func(*Bitmap) *Bitmap) (*Bitmap, <-chan struct{}) {
+	t.Helper()
+	buf, err := os.ReadFile("testfrozendata/" + name + ".frozen")
+	require.NoError(t, err)
+	view := New()
+	require.NoError(t, view.MustFrozenView(buf))
+	collected := make(chan struct{})
+	runtime.SetFinalizer(&buf[0], func(*byte) { close(collected) })
+	return derive(view), collected
+}
+
+//go:noinline
+func frozenGCBarrier() <-chan struct{} {
+	done := make(chan struct{})
+	p := new([32]byte)
+	runtime.SetFinalizer(p, func(*[32]byte) { close(done) })
+	return done
+}
+
+func forceGCAndChurn(t *testing.T) {
+	t.Helper()
+	for i := 0; i < 3; i++ {
+		done := frozenGCBarrier()
+		runtime.GC()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for GC finalizer")
+		}
+		// Allocate pointer-bearing container slices across the same scan size
+		// classes so prematurely reclaimed container struct backing arrays are
+		// reused and overwritten even without GODEBUG=clobberfree=1.
+		dummyArr := []uint16{1}
+		dummyBmp := make([]uint64, 1)
+		dummyRun := []interval16{{start: 1, length: 1}}
+		var churn []any
+		for n := 1; n <= 4; n++ {
+			for j := 0; j < 256; j++ {
+				a := make([]arrayContainer, n)
+				for k := range a {
+					a[k].content = dummyArr
+				}
+				b := make([]bitmapContainer, n)
+				for k := range b {
+					b[k].bitmap = dummyBmp
+					b[k].cardinality = 1
+				}
+				r := make([]runContainer16, n)
+				for k := range r {
+					r[k].iv = dummyRun
+				}
+				churn = append(churn, a, b, r)
+			}
+		}
+		runtime.KeepAlive(churn)
+	}
 }
