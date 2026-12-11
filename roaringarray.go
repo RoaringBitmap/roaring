@@ -123,9 +123,6 @@ type roaringArray struct {
 	containers      []container `msg:"-"` // don't try to serialize directly.
 	needCopyOnWrite []bool
 	copyOnWrite     bool
-
-	// False means all containers are owned; true may be conservative.
-	maybeShared bool
 }
 
 func newRoaringArray() *roaringArray {
@@ -146,9 +143,6 @@ func (ra *roaringArray) runOptimize() {
 }
 
 func (ra *roaringArray) appendContainer(key uint16, value container, mustCopyOnWrite bool) {
-	if mustCopyOnWrite {
-		ra.maybeShared = true
-	}
 	ra.keys = append(ra.keys, key)
 	ra.containers = append(ra.containers, value)
 	ra.needCopyOnWrite = append(ra.needCopyOnWrite, mustCopyOnWrite)
@@ -159,7 +153,7 @@ func (ra *roaringArray) appendWithoutCopy(sa roaringArray, startingindex int) {
 	ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex], mustCopyOnWrite)
 }
 
-func (ra *roaringArray) appendCopy(sa *roaringArray, startingindex int) {
+func (ra *roaringArray) appendCopy(sa roaringArray, startingindex int) {
 	// cow only if the two request it, or if we already have a lightweight copy
 	copyonwrite := (ra.copyOnWrite && sa.copyOnWrite) || sa.needsCopyOnWrite(startingindex)
 	if !copyonwrite {
@@ -179,13 +173,13 @@ func (ra *roaringArray) appendWithoutCopyMany(sa roaringArray, startingindex, en
 	}
 }
 
-func (ra *roaringArray) appendCopyMany(sa *roaringArray, startingindex, end int) {
+func (ra *roaringArray) appendCopyMany(sa roaringArray, startingindex, end int) {
 	for i := startingindex; i < end; i++ {
 		ra.appendCopy(sa, i)
 	}
 }
 
-func (ra *roaringArray) appendCopiesUntil(sa *roaringArray, stoppingKey uint16) {
+func (ra *roaringArray) appendCopiesUntil(sa roaringArray, stoppingKey uint16) {
 	// cow only if the two request it, or if we already have a lightweight copy
 	copyonwrite := ra.copyOnWrite && sa.copyOnWrite
 
@@ -207,7 +201,7 @@ func (ra *roaringArray) appendCopiesUntil(sa *roaringArray, stoppingKey uint16) 
 	}
 }
 
-func (ra *roaringArray) appendCopiesAfter(sa *roaringArray, beforeStart uint16) {
+func (ra *roaringArray) appendCopiesAfter(sa roaringArray, beforeStart uint16) {
 	// cow only if the two request it, or if we already have a lightweight copy
 	copyonwrite := ra.copyOnWrite && sa.copyOnWrite
 
@@ -254,9 +248,6 @@ func (ra *roaringArray) resize(newsize int) {
 	ra.keys = ra.keys[:newsize]
 	ra.containers = ra.containers[:newsize]
 	ra.needCopyOnWrite = ra.needCopyOnWrite[:newsize]
-	if newsize == 0 {
-		ra.maybeShared = false
-	}
 }
 
 func (ra *roaringArray) clear() {
@@ -300,16 +291,12 @@ func (ra *roaringArray) clone() *roaringArray {
 // This can be used to make sure it is safe to munmap a []byte
 // that the roaring array may still have a reference to.
 func (ra *roaringArray) cloneCopyOnWriteContainers() {
-	if !ra.maybeShared {
-		return
-	}
 	for i, needCopyOnWrite := range ra.needCopyOnWrite {
 		if needCopyOnWrite {
 			ra.containers[i] = ra.containers[i].clone()
 			ra.needCopyOnWrite[i] = false
 		}
 	}
-	ra.maybeShared = false
 }
 
 // unused function:
@@ -420,7 +407,6 @@ func (ra *roaringArray) copyOrSourceContainerAt(other *roaringArray, index int, 
 	if other.keys[index] > receiverLastKey {
 		copyOnWrite := (ra.copyOnWrite && other.copyOnWrite) || other.needsCopyOnWrite(index)
 		if copyOnWrite {
-			ra.maybeShared = true
 			if !other.needsCopyOnWrite(index) {
 				other.setNeedsCopyOnWrite(index)
 			}
@@ -566,9 +552,6 @@ func (ra *roaringArray) replaceKeyAndContainerAtIndex(i int, key uint16, c conta
 	ra.keys[i] = key
 	ra.containers[i] = c
 	ra.needCopyOnWrite[i] = mustCopyOnWrite
-	if mustCopyOnWrite {
-		ra.maybeShared = true
-	}
 }
 
 func (ra *roaringArray) size() int {
@@ -807,7 +790,6 @@ func (ra *roaringArray) readFrom(stream internal.ByteInput, cookieHeader ...byte
 		ra.needCopyOnWrite = make([]bool, size)
 	}
 
-	ra.maybeShared = willNeedCopyOnWrite && size != 0
 	for i := uint32(0); i < size; i++ {
 		key := keycard[2*i]
 		card := int(keycard[2*i+1]) + 1
@@ -940,7 +922,6 @@ func (ra *roaringArray) advanceUntil(min uint16, pos int) int {
 }
 
 func (ra *roaringArray) markAllAsNeedingCopyOnWrite() {
-	ra.maybeShared = len(ra.needCopyOnWrite) != 0
 	for i := range ra.needCopyOnWrite {
 		ra.needCopyOnWrite[i] = true
 	}
@@ -951,7 +932,6 @@ func (ra *roaringArray) needsCopyOnWrite(i int) bool {
 }
 
 func (ra *roaringArray) setNeedsCopyOnWrite(i int) {
-	ra.maybeShared = true
 	ra.needCopyOnWrite[i] = true
 }
 

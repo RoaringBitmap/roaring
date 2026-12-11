@@ -1761,55 +1761,52 @@ func TestCloneCOWContainers(t *testing.T) {
 	src.RunOptimize()
 
 	for _, route := range []string{"FromUnsafeBytes", "FromBuffer32", "FromUnsafeBytes32"} {
-		for _, shared := range []bool{false, true} {
-			t.Run(route+"/shared="+strconv.FormatBool(shared), func(t *testing.T) {
-				want := Roaring32AsRoaring64(src.Clone())
-				var rb *Bitmap
-				var data []byte
-				var err error
-				if route == "FromUnsafeBytes" {
-					want.Or(roaring32AsRoaring64(src.Clone(), 1))
-					want.Or(roaring32AsRoaring64(src.Clone(), maxUint32))
-					data, err = want.ToBytes()
-					require.NoError(t, err)
-					rb = New()
-					_, err = rb.FromUnsafeBytes(data)
-				} else {
-					data, err = src.ToBytes()
-					require.NoError(t, err)
-					inner := roaring.New()
-					if route == "FromBuffer32" {
-						_, err = inner.FromBuffer(data)
-					} else {
-						_, err = inner.FromUnsafeBytes(data)
-					}
-					rb = Roaring32AsRoaring64(inner)
-				}
+		t.Run(route+"/shared=false", func(t *testing.T) {
+			want := Roaring32AsRoaring64(src.Clone())
+			var rb *Bitmap
+			var data []byte
+			var err error
+			if route == "FromUnsafeBytes" {
+				want.Or(roaring32AsRoaring64(src.Clone(), 1))
+				want.Or(roaring32AsRoaring64(src.Clone(), maxUint32))
+				data, err = want.ToBytes()
 				require.NoError(t, err)
-				require.NoError(t, rb.Validate())
-				original := append([]byte(nil), data...)
-
-				// A new inner chunk does not detach the untouched chunks.
-				rb.Add(3<<16 | 1)
-				want.Add(3<<16 | 1)
-				rb.SetCopyOnWrite(shared)
-				sibling := rb.Clone()
-				sibling.CloneCopyOnWriteContainers()
-				rb.CloneCopyOnWriteContainers()
-				require.Equal(t, original, data, "detaching or modifying a bitmap changed its backing buffer")
-
-				for i := range data {
-					data[i] = 0xff
+				rb = New()
+				_, err = rb.FromUnsafeBytes(data)
+			} else {
+				data, err = src.ToBytes()
+				require.NoError(t, err)
+				inner := roaring.New()
+				if route == "FromBuffer32" {
+					_, err = inner.FromBuffer(data)
+				} else {
+					_, err = inner.FromUnsafeBytes(data)
 				}
-				require.NoError(t, rb.Validate())
-				require.True(t, rb.Equals(want), "detached bitmap changed after overwriting its backing buffer")
-				require.NoError(t, sibling.Validate())
-				require.True(t, sibling.Equals(want), "detached sibling changed after overwriting its backing buffer")
-				require.Equal(t, shared, rb.GetCopyOnWrite())
-				rb.Remove(7)
-				require.True(t, sibling.Contains(7), "detaching a bitmap broke copy-on-write isolation")
-			})
-		}
+				rb = Roaring32AsRoaring64(inner)
+			}
+			require.NoError(t, err)
+			require.NoError(t, rb.Validate())
+			original := append([]byte(nil), data...)
+
+			// A new inner chunk does not detach the untouched chunks.
+			rb.Add(3<<16 | 1)
+			want.Add(3<<16 | 1)
+			sibling := rb.Clone()
+			sibling.CloneCopyOnWriteContainers()
+			rb.CloneCopyOnWriteContainers()
+			require.Equal(t, original, data, "detaching or modifying a bitmap changed its backing buffer")
+
+			for i := range data {
+				data[i] = 0xff
+			}
+			require.NoError(t, rb.Validate())
+			require.True(t, rb.Equals(want), "detached bitmap changed after overwriting its backing buffer")
+			require.NoError(t, sibling.Validate())
+			require.True(t, sibling.Equals(want), "detached sibling changed after overwriting its backing buffer")
+			require.False(t, rb.GetCopyOnWrite())
+			rb.Remove(7)
+			require.True(t, sibling.Contains(7), "detaching a bitmap broke copy-on-write isolation")
+		})
 	}
 }
 

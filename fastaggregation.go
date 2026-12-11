@@ -18,14 +18,14 @@ main:
 
 		for {
 			if s1 < s2 {
-				answer.highlowcontainer.appendCopy(&x1.highlowcontainer, pos1)
+				answer.highlowcontainer.appendCopy(x1.highlowcontainer, pos1)
 				pos1++
 				if pos1 == length1 {
 					break main
 				}
 				s1 = x1.highlowcontainer.getKeyAtIndex(pos1)
 			} else if s1 > s2 {
-				answer.highlowcontainer.appendCopy(&x2.highlowcontainer, pos2)
+				answer.highlowcontainer.appendCopy(x2.highlowcontainer, pos2)
 				pos2++
 				if pos2 == length2 {
 					break main
@@ -45,9 +45,9 @@ main:
 		}
 	}
 	if pos1 == length1 {
-		answer.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
+		answer.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
 	} else if pos2 == length2 {
-		answer.highlowcontainer.appendCopyMany(&x1.highlowcontainer, pos1, length1)
+		answer.highlowcontainer.appendCopyMany(x1.highlowcontainer, pos1, length1)
 	}
 	return answer
 }
@@ -91,7 +91,7 @@ main:
 		}
 	}
 	if pos1 == length1 {
-		x1.highlowcontainer.appendCopyMany(&x2.highlowcontainer, pos2, length2)
+		x1.highlowcontainer.appendCopyMany(x2.highlowcontainer, pos2, length2)
 	}
 	return x1
 }
