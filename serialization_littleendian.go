@@ -194,6 +194,12 @@ func byteSliceAsBoolSlice(slice []byte) (result []bool) {
 // might also be broken. Thus, before making buf unavailable, you should
 // call CloneCopyOnWriteContainers on all derived bitmaps you keep (not
 // on the view itself) and stop using the view.
+//
+// Dropping your last reference to buf also makes it unavailable: the
+// garbage collector may not know that the view or bitmaps derived from
+// it still read from buf. If buf is ordinary Go memory (e.g., from
+// os.ReadFile), keep a reference to it for as long as the view or any
+// derived bitmap that you have not detached is in use.
 func (rb *Bitmap) FrozenView(buf []byte) error {
 	return rb.highlowcontainer.frozenView(buf)
 }
