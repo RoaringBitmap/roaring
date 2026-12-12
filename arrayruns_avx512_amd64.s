@@ -12,10 +12,11 @@
 // func _arrayRunBreaksAVX512(s []uint16, limit int) int
 TEXT ·_arrayRunBreaksAVX512(SB), NOSPLIT, $0-40
 	MOVQ s_base+0(FP), SI // previous values, the values are at 2(SI)
-	MOVQ s_len+8(FP), CX
+	MOVQ s_len+8(FP), BX
 	MOVQ limit+24(FP), R8
 	XORQ AX, AX           // breaks
-	DECQ CX               // values to check: s[1:]
+	DECQ BX               // values to check: s[1:]
+	MOVQ BX, CX
 	SHRQ $5, CX           // full vectors
 	JZ   done
 	XORQ DX, DX           // offset of the next vector
@@ -95,6 +96,24 @@ sum:
 	JGT   done              // runs > limit
 	TESTQ CX, CX
 	JNZ   chunk
+
+	MOVQ      BX, R10
+	ANDQ      $31, R10      // remaining values
+	JZ        done
+	LEAQ      -64(BX)(BX*1), DX // offset of the last vector: s[len(s)-32:]
+	VMOVDQU16 2(SI)(DX*1), Z0
+	VPSUBUSW  (SI)(DX*1), Z0, Z0
+	VPTESTNMW Z0, Z0, K2    // the counted values were checked already
+	KORTESTD  K2, K2
+	JNZ       unsorted
+	VPCMPEQW  Z15, Z0, K1
+	KMOVD     K1, R11
+	MOVL      $32, CX
+	SUBL      R10, CX
+	SHRL      CX, R11       // drop the counted values
+	POPCNTL   R11, R11
+	ADDQ      R10, AX
+	SUBQ      R11, AX
 
 done:
 	VZEROUPPER

@@ -7,17 +7,19 @@
 // Counts run breaks (s[i] != s[i-1]+1), 16 values at a time. VPSUBUSW(s[i],
 // s[i-1]) is 1 for a continuation and 0 if s is not sorted and deduplicated
 // (the running minimum catches it). Four counters hide latency; the limit is
-// checked every CHUNK vectors. The values are at 2(SI).
+// checked every CHUNK vectors. The remaining values are counted by one more
+// vector ending at the last value, its mask shifted to drop counted values.
 
 #define CHUNK $32
 
 // func _arrayRunBreaksAVX2(s []uint16, limit int) int
 TEXT ·_arrayRunBreaksAVX2(SB), NOSPLIT, $0-40
-	MOVQ s_base+0(FP), SI // previous values
-	MOVQ s_len+8(FP), CX
+	MOVQ s_base+0(FP), SI // previous values, the values are at 2(SI)
+	MOVQ s_len+8(FP), BX
 	MOVQ limit+24(FP), R8
 	XORQ AX, AX           // breaks
-	DECQ CX               // values to check: s[1:]
+	DECQ BX               // values to check: s[1:]
+	MOVQ BX, CX
 	SHRQ $4, CX           // full vectors
 	JZ   done
 	XORQ DX, DX           // offset of the next vector
@@ -101,6 +103,26 @@ sum:
 	JGT          done       // runs > limit
 	TESTQ        CX, CX
 	JNZ          chunk
+
+	MOVQ      BX, R10
+	ANDQ      $15, R10      // remaining values
+	JZ        done
+	LEAQ      -32(BX)(BX*1), DX // offset of the last vector: s[len(s)-16:]
+	VMOVDQU   2(SI)(DX*1), Y0
+	VPSUBUSW  (SI)(DX*1), Y0, Y0
+	VPCMPEQW  Y13, Y0, Y3   // the counted values were checked already
+	VPTEST    Y3, Y3
+	JNZ       unsorted
+	VPCMPEQW  Y15, Y0, Y4
+	VPMOVMSKB Y4, R11       // 2 bits per value
+	MOVL      $16, CX
+	SUBL      R10, CX
+	SHLL      $1, CX
+	SHRL      CX, R11       // drop the counted values
+	POPCNTL   R11, R11
+	SHRL      $1, R11
+	ADDQ      R10, AX
+	SUBQ      R11, AX
 
 done:
 	VZEROUPPER
