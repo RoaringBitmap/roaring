@@ -3,6 +3,7 @@ package roaring
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 type arrayContainer struct {
@@ -1278,48 +1279,54 @@ func newArrayContainerRange(firstOfRun, lastOfRun int) *arrayContainer {
 	return this
 }
 
-func (ac *arrayContainer) numberOfRuns() (nr int) {
-	n := len(ac.content)
-	var runlen uint16
-	var cur, prev uint16
+func (ac *arrayContainer) numberOfRuns() int {
+	return ac.numberOfRunsUpTo(math.MaxInt)
+}
 
-	switch n {
-	case 0:
+// numberOfRunsUpTo is numberOfRuns, but may stop once the count exceeds limit.
+func (ac *arrayContainer) numberOfRunsUpTo(limit int) int {
+	s := ac.content
+	if len(s) == 0 {
 		return 0
-	case 1:
-		return 1
-	default:
-		for i := 1; i < n; i++ {
-			prev = ac.content[i-1]
-			cur = ac.content[i]
-
-			if cur == prev+1 {
-				runlen++
-			} else {
-				if cur < prev {
-					panic("the fundamental arrayContainer assumption of sorted ac.content was broken")
-				}
-				if cur == prev {
-					panic("the fundamental arrayContainer assumption of deduplicated content was broken")
-				} else {
-					nr++
-					runlen = 0
-				}
+	}
+	breaks, i := arrayRunBreaks(s, limit)
+	if breaks < 0 {
+		// not sorted or deduplicated: the scalar loop below panics
+		breaks, i, limit = 0, 1, math.MaxInt
+	}
+	runs := 1 + breaks
+	if runs > limit {
+		return runs
+	}
+	prev := s[i-1]
+	for _, cur := range s[i:] {
+		if cur != prev+1 {
+			if cur < prev {
+				panic("the fundamental arrayContainer assumption of sorted ac.content was broken")
+			}
+			if cur == prev {
+				panic("the fundamental arrayContainer assumption of deduplicated content was broken")
+			}
+			if runs++; runs > limit {
+				return runs
 			}
 		}
-		nr++
+		prev = cur
 	}
-	return
+	return runs
 }
 
 // convert to run or array *if needed*
 func (ac *arrayContainer) toEfficientContainer() container {
-	numRuns := ac.numberOfRuns()
-	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
 	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
 	card := ac.getCardinality()
 	sizeAsArrayContainer := arrayContainerSizeInBytes(card)
-	if numRuns <= maxRunsInRunContainer && sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
+	minSize := minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer)
+
+	// beyond this many runs a run container can't be smaller
+	numRuns := ac.numberOfRunsUpTo(minSize / perIntervalRc16Size)
+	sizeAsRunContainer := runContainer16SerializedSizeInBytes(numRuns)
+	if numRuns <= maxRunsInRunContainer && sizeAsRunContainer < minSize {
 		return newRunContainer16FromArrayRuns(ac, numRuns)
 	}
 	if card <= arrayDefaultMaxSize {
