@@ -795,15 +795,23 @@ func TestArrayContainerIaddRangeGrowth(t *testing.T) {
 	addRange(10000, 10010)
 	addRange(5000, 5010)   // beginning
 	addRange(20000, 20010) // end
-	addRange(7500, 7510)   // middle
-	addRange(5005, 5015)   // overlapping
-	addRange(5015, 5025)   // adjacent at end
-	addRange(4990, 5000)   // adjacent at start
+	require.Equal(t, 40, cap(c.(*arrayContainer).content))
+	addRange(7500, 7510) // middle
+	addRange(5005, 5015) // overlapping
+	addRange(5015, 5025) // adjacent at end
+	addRange(4990, 5000) // adjacent at start
 
 	// Grow up to arrayDefaultMaxSize with small disjoint ranges.
+	capChanges := 0
+	prevCap := cap(c.(*arrayContainer).content)
 	for base := 30000; wantCard+4 <= arrayDefaultMaxSize; base += 6 {
 		addRange(base, base+4)
+		if curCap := cap(c.(*arrayContainer).content); curCap != prevCap {
+			capChanges++
+			prevCap = curCap
+		}
 	}
+	require.LessOrEqual(t, capChanges, 10)
 	if wantCard < arrayDefaultMaxSize {
 		addRange(60000, 60000+(arrayDefaultMaxSize-wantCard))
 	}
