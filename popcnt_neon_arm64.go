@@ -25,6 +25,9 @@ func _popcntOrSliceNEON(s, m []uint64) uint64
 //go:noescape
 func _popcntXorSliceNEON(s, m []uint64) uint64
 
+//go:noescape
+func _popcntRunStartsNEON(s []uint64) uint64
+
 // useNEON is always true on arm64; it exists so tests can force the scalar
 // fallback path and to mirror the amd64 dispatch structure.
 var useNEON = true
@@ -62,4 +65,11 @@ func popcntXorSlice(s, m []uint64) uint64 {
 		return _popcntXorSliceNEON(s, m)
 	}
 	return popcntXorSliceGo(s, m)
+}
+
+func popcntRunStarts(s []uint64) uint64 {
+	if useNEON {
+		return _popcntRunStartsNEON(s)
+	}
+	return popcntRunStartsGo(s)
 }

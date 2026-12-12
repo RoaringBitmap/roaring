@@ -321,6 +321,54 @@ maskdone:
 	MOVQ AX, ret+48(FP)
 	RET
 
+// func _popcntRunStartsAVX2(s []uint64) uint64
+// Sum of popcount(s[i] &^ (s[i]<<1 | s[i-1]>>63)) for i >= 1, like
+// _popcntMaskSliceAVX2; s[i-1] comes from an unaligned load one word back.
+TEXT ·_popcntRunStartsAVX2(SB), NOSPLIT, $0-32
+	MOVQ s_base+0(FP), SI
+	MOVQ s_len+8(FP), CX
+	XORL AX, AX
+	TESTQ CX, CX
+	JZ rsdone
+	DECQ CX                    // CX = words to count
+	ADDQ $8, SI                // SI = &s[i], -8(SI) = &s[i-1]
+	MOVQ CX, R8
+	SHRQ $2, R8
+	JZ rstail
+	SETUP
+rsloop:
+	VMOVDQU -8(SI), Y6         // previous words
+	VMOVDQU (SI), Ydata
+	VPSRLQ $63, Y6, Y6         // carry of each word
+	VPSLLQ $1, Ydata, Y7
+	VPOR Y7, Y6, Y6            // Y6 = s<<1 | carry
+	VPANDN Ydata, Y6, Ydata    // Ydata = s &^ (s<<1 | carry)
+	COUNTBLOCK
+	ADDQ $32, SI
+	DECQ R8
+	JNZ rsloop
+	HSUM
+rstail:
+	ANDL $3, CX
+	JZ rsdone
+rstailloop:
+	MOVQ (SI), DX
+	MOVQ -8(SI), R10
+	SHRQ $63, R10
+	LEAQ (DX)(DX*1), R11       // s<<1
+	ORQ R11, R10
+	NOTQ R10
+	ANDQ R10, DX               // s &^ (s<<1 | carry), one word
+	POPCNTQ DX, DX
+	ADDQ DX, AX
+	ADDQ $8, SI
+	DECL CX
+	JNZ rstailloop
+rsdone:
+	VZEROUPPER
+	MOVQ AX, ret+24(FP)
+	RET
+
 // func _hasAVX2() bool
 // Reports whether the CPU supports AVX2 and the OS has enabled the wide (YMM)
 // register state. All three checks must pass; otherwise the Go wrappers fall
