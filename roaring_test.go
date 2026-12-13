@@ -959,6 +959,91 @@ func TestIntersects1(t *testing.T) {
 	assert.True(t, bm2.Intersects(bm))
 }
 
+func TestIsSubset(t *testing.T) {
+	empty := NewBitmap()
+	small := BitmapOf(1, 5, 100, 70000)
+	assert.True(t, empty.IsSubset(empty))
+	assert.True(t, empty.IsSubset(small))
+	assert.False(t, small.IsSubset(empty))
+	assert.True(t, small.IsSubset(small))
+
+	t.Run("array containers", func(t *testing.T) {
+		super := BitmapOf(1, 2, 5, 100, 70000, 70001)
+		assert.True(t, small.IsSubset(super))
+		assert.False(t, super.IsSubset(small))
+		assert.False(t, BitmapOf(1, 5, 101).IsSubset(super))
+	})
+
+	t.Run("missing key", func(t *testing.T) {
+		assert.False(t, BitmapOf(1, 5, 100, 70000, 200000).IsSubset(BitmapOf(1, 5, 100, 70000)))
+		assert.False(t, BitmapOf(200000).IsSubset(BitmapOf(1, 5, 100, 70000)))
+		assert.True(t, BitmapOf(70000).IsSubset(BitmapOf(1, 5, 100, 70000)))
+	})
+
+	t.Run("bitmap containers", func(t *testing.T) {
+		super := NewBitmap()
+		for i := uint32(0); i < 1<<17; i += 2 {
+			super.Add(i)
+		}
+		sub := NewBitmap()
+		for i := uint32(0); i < 1<<17; i += 4 {
+			sub.Add(i)
+		}
+		assert.True(t, sub.IsSubset(super))
+		assert.False(t, super.IsSubset(sub))
+		sub.Add(3)
+		assert.False(t, sub.IsSubset(super))
+	})
+
+	t.Run("run containers", func(t *testing.T) {
+		super := NewBitmap()
+		super.AddRange(10, 200000)
+		super.RunOptimize()
+		sub := NewBitmap()
+		sub.AddRange(100, 150000)
+		sub.RunOptimize()
+		assert.True(t, sub.IsSubset(super))
+		assert.False(t, super.IsSubset(sub))
+		assert.True(t, BitmapOf(10, 65536, 199999).IsSubset(super))
+		assert.False(t, BitmapOf(9, 65536).IsSubset(super))
+		assert.False(t, BitmapOf(200000).IsSubset(super))
+	})
+
+	t.Run("matches AndNot", func(t *testing.T) {
+		r := rand.New(rand.NewSource(99))
+		for i := 0; i < 200; i++ {
+			a := NewBitmap()
+			b := NewBitmap()
+			for j := 0; j < 3; j++ {
+				start := uint64(r.Intn(1 << 18))
+				end := start + uint64(r.Intn(1<<13))
+				b.AddRange(start, end)
+				if r.Intn(2) == 0 {
+					a.AddRange(start+uint64(r.Intn(100)), end)
+				}
+			}
+			for j := 0; j < r.Intn(5000); j++ {
+				v := uint32(r.Intn(1 << 18))
+				b.Add(v)
+				if r.Intn(3) != 0 {
+					a.Add(v)
+				}
+			}
+			if r.Intn(2) == 0 {
+				a.Add(uint32(r.Intn(1 << 18)))
+			}
+			if r.Intn(2) == 0 {
+				a.RunOptimize()
+			}
+			if r.Intn(2) == 0 {
+				b.RunOptimize()
+			}
+			assert.Equal(t, AndNot(a, b).IsEmpty(), a.IsSubset(b))
+			assert.Equal(t, AndNot(b, a).IsEmpty(), b.IsSubset(a))
+		}
+	})
+}
+
 func TestIntersectsWithInterval(t *testing.T) {
 	bm := NewBitmap()
 	bm.AddRange(21, 26)
