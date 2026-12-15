@@ -1961,6 +1961,24 @@ func TestBitmapFlipMaxRangeEnd(t *testing.T) {
 	assert.EqualValues(t, roaring.MaxRange, bm.GetCardinality())
 }
 
+func TestFlipLeavesExclusiveEndContainerShared(t *testing.T) {
+	const boundary uint64 = 1 << 32
+	original := BitmapOf(boundary-1, boundary, boundary+1)
+	original.SetCopyOnWrite(true)
+	endContainer := original.highlowcontainer.getContainerAtIndex(1)
+
+	inPlace := original.Clone()
+	inPlace.Flip(boundary-1, boundary)
+	assert.Equal(t, []uint64{boundary, boundary + 1}, inPlace.ToArray())
+	assert.Same(t, endContainer, inPlace.highlowcontainer.getContainerAtIndex(0))
+
+	flipped := Flip(original, boundary-1, boundary)
+	assert.Equal(t, []uint64{boundary, boundary + 1}, flipped.ToArray())
+	assert.Same(t, endContainer, flipped.highlowcontainer.getContainerAtIndex(0))
+
+	assert.Equal(t, []uint64{boundary - 1, boundary, boundary + 1}, original.ToArray())
+}
+
 func TestSerialization(t *testing.T) {
 	array := []uint64{123, 0xA00000000A, 0xAFFFFFFF7, 0xFFFFFFFFF}
 	bmp := New()

@@ -1020,10 +1020,10 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 
 	hbStart := uint64(highbits(rangeStart))
 	lbStart := uint64(lowbits(rangeStart))
-	hbLast := uint64(highbits(rangeEnd))
-	lbLast := uint64(lowbits(rangeEnd))
+	hbLast := uint64(highbits(rangeEnd - 1))
+	lbLast := uint64(lowbits(rangeEnd - 1))
 
-	var max uint64 = maxLowBit + 1
+	var max uint64 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint64
 		if hb == hbStart {
@@ -1038,13 +1038,13 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 
 		if i >= 0 {
 			c := rb.highlowcontainer.getWritableContainerAtIndex(i)
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if c.IsEmpty() {
 				rb.highlowcontainer.removeAtIndex(i)
 			}
 		} else { // *think* the range of ones must never be empty.
 			c := roaring.NewBitmap()
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				rb.highlowcontainer.insertNewKeyValueAt(-i-1, uint32(hb), c)
 			}
@@ -1147,13 +1147,13 @@ func Flip(rb *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 	answer := NewBitmap()
 	hbStart := uint64(highbits(rangeStart))
 	lbStart := uint64(lowbits(rangeStart))
-	hbLast := uint64(highbits(rangeEnd))
-	lbLast := uint64(lowbits(rangeEnd))
+	hbLast := uint64(highbits(rangeEnd - 1))
+	lbLast := uint64(lowbits(rangeEnd - 1))
 
 	// copy the containers before the active area
 	answer.highlowcontainer.appendCopiesUntil(rb.highlowcontainer, uint32(hbStart))
 
-	var max uint64 = maxLowBit + 1
+	var max uint64 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint64
 		if hb == hbStart {
@@ -1168,14 +1168,14 @@ func Flip(rb *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 		j := answer.highlowcontainer.getIndex(uint32(hb))
 
 		if i >= 0 {
-			c := roaring.Flip(rb.highlowcontainer.getContainerAtIndex(i), containerStart, containerLast)
+			c := roaring.Flip(rb.highlowcontainer.getContainerAtIndex(i), containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				answer.highlowcontainer.insertNewKeyValueAt(-j-1, uint32(hb), c)
 			}
 
 		} else { // *think* the range of ones must never be empty.
 			c := roaring.NewBitmap()
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				answer.highlowcontainer.insertNewKeyValueAt(-j-1, uint32(hb), c)
 			}
