@@ -130,6 +130,12 @@ func BenchmarkBitmapContainerRuns(b *testing.B) {
 				}
 			}
 		}},
+		{"clustered", func(bc *bitmapContainer) { // mostly zero blocks
+			for i := 900; i < 1000; i++ {
+				bc.bitmap[i] = r.Uint64()
+			}
+			bc.computeCardinality()
+		}},
 	} {
 		bc := newBitmapContainer()
 		tc.gen(bc)

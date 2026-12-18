@@ -342,13 +342,15 @@ maskdone:
 // func _popcntRunStartsNEON(s []uint64) uint64
 // Sum of popcount(s[i] &^ (s[i]<<1 | s[i-1]>>63)) for i >= 1, like
 // _popcntMaskSliceNEON; s[i-1] comes from an unaligned load one word back.
+// Blocks of 8 zero words are skipped: it costs about 15% on dense bitmaps, but
+// without it, clustered bitmaps are slower than with the pure-Go version.
 TEXT ·_popcntRunStartsNEON(SB), NOSPLIT, $0-32
-	MOVD s_base+0(FP), R1          // R1 = &s[i-1], previous words
+	MOVD s_base+0(FP), R0
 	MOVD s_len+8(FP), R5
 	MOVD $0, R2
 	CBZ R5, rsdone
 	SUB $1, R5, R5                 // R5 = words to count
-	ADD $8, R1, R0                 // R0 = &s[i]
+	ADD $8, R0, R0                 // R0 = &s[i]
 	VEOR V15.B16, V15.B16, V15.B16 // V15 = 0, the "insert" source for VBIT
 	VEOR V17.B16, V17.B16, V17.B16
 	LSR $3, R5, R3
@@ -363,7 +365,14 @@ rsinner:
 	ZEROPART
 rsloop:
 	VLD1.P 64(R0), [V0.D2, V1.D2, V2.D2, V3.D2]
-	VLD1.P 64(R1), [V4.D2, V5.D2, V6.D2, V7.D2]
+	VORR V0.B16, V1.B16, V8.B16
+	VORR V2.B16, V3.B16, V9.B16
+	VORR V8.B16, V9.B16, V8.B16
+	VUADDLV V8.S4, V8              // widening sum: 0 only if the block is zero
+	FMOVD F8, R6
+	CBZ R6, rsnext
+	SUB $72, R0, R1                // R1 = &s[i-1], previous words
+	VLD1 (R1), [V4.D2, V5.D2, V6.D2, V7.D2]
 	VUSHR $63, V4.D2, V4.D2        // carry of each word
 	VUSHR $63, V5.D2, V5.D2
 	VUSHR $63, V6.D2, V6.D2
@@ -381,6 +390,7 @@ rsloop:
 	VBIT V6.B16, V15.B16, V2.B16
 	VBIT V7.B16, V15.B16, V3.B16
 	FOLD4
+rsnext:
 	SUBS $1, R4, R4
 	BNE rsloop
 	DRAIN
@@ -389,6 +399,7 @@ rsloop:
 rstail:
 	AND $7, R5, R5
 	CBZ R5, rsdone
+	SUB $8, R0, R1                 // R1 = &s[i-1]
 rstailloop:
 	MOVD.P 8(R0), R6
 	MOVD.P 8(R1), R7
