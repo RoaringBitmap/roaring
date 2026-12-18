@@ -189,9 +189,10 @@ func runBitmap(n, length, stride int) *Bitmap {
 // the in-place form, alone and with the copy it needs, and the Intersects test.
 func BenchmarkRunAndBitmap(b *testing.B) {
 	rng := rand.New(rand.NewSource(7))
-	short := runBitmap(20, 300, 3000)  // 6000 values
-	long := runBitmap(4, 10000, 16000) // 40000 values
-	many := runBitmap(1024, 8, 64)     // 8192 values in 1024 intervals
+	short := runBitmap(20, 300, 3000)   // 6000 values
+	long := runBitmap(4, 10000, 16000)  // 40000 values
+	many := runBitmap(1024, 8, 64)      // 8192 values in 1024 intervals
+	manySmall := runBitmap(1000, 4, 60) // 4000 values in 1000 intervals
 	gaps, quarter, half, dense := New(), New(), New(), New()
 	for v := uint32(0); v < 65536; v++ {
 		if !short.Contains(v) && rng.Intn(2) == 0 {
@@ -216,6 +217,8 @@ func BenchmarkRunAndBitmap(b *testing.B) {
 		{"and/bitmap", long, dense},
 		{"and/many-intervals/array", many, quarter},
 		{"and/many-intervals/bitmap", many, dense},
+		{"and/many-small-intervals/sparse", manySmall, quarter},
+		{"and/many-small-intervals/dense", manySmall, dense},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -230,6 +233,7 @@ func BenchmarkRunAndBitmap(b *testing.B) {
 	}{
 		{"iand/bitmap", long},
 		{"iand/many-intervals", many},
+		{"iand/many-small-intervals", manySmall},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()

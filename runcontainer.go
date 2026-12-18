@@ -1889,10 +1889,12 @@ const runAndScratchIntervals = 64
 
 // andInScratch reports whether ANDing rc with a bitmap is cheaper in a
 // scratch bitmap than interval by interval: past runAndScratchIntervals
-// intervals, the measured crossover, if the run covers more than 4096 values
-// or the vector fill makes reading the scratch back cheap.
+// intervals, the measured crossover. This holds whatever the run's
+// cardinality, with or without the vector fill: going interval by interval
+// reads the bitmap twice (to count, then to copy), which costs more than
+// the scratch once there are many intervals.
 func (rc *runContainer16) andInScratch() bool {
-	return len(rc.iv) > runAndScratchIntervals && (useVectorFill || rc.getCardinality() > arrayDefaultMaxSize)
+	return len(rc.iv) > runAndScratchIntervals
 }
 
 // andBitmapContainer intersects rc with bc, counting before allocating.
