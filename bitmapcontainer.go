@@ -1306,8 +1306,15 @@ func (bc *bitmapContainer) numberOfRunsUpTo(limit int) int {
 		return bc.numberOfRunsUpToGo(limit)
 	}
 	b := bc.bitmap
-	numRuns := bits.OnesCount64(b[0] &^ (b[0] << 1))
-	for i := 1; i < len(b) && numRuns <= limit; i += runStartsChunkWords {
+	numRuns := 0
+	var carry uint64
+	// The first block is counted here, so that the blocks of 8 words that the
+	// kernels skip when they are zero are aligned with the container.
+	for _, word := range b[:8] {
+		numRuns += bits.OnesCount64(word &^ (word<<1 | carry))
+		carry = word >> 63
+	}
+	for i := 8; i < len(b) && numRuns <= limit; i += runStartsChunkWords {
 		// the chunk starts with the previous word, which provides the carry
 		numRuns += int(popcntRunStarts(b[i-1 : min(i+runStartsChunkWords, len(b))]))
 	}
