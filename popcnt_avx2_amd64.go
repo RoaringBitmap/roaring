@@ -3,6 +3,8 @@
 
 package roaring
 
+import "golang.org/x/sys/cpu"
+
 // The functions below are implemented in popcnt_avx2_amd64.s using AVX2.
 // They are only used when the CPU supports AVX2 (see useAVX2); otherwise the
 // pure-Go fallbacks in popcnt_slices.go are used. This keeps behavior identical
@@ -31,8 +33,9 @@ func _popcntXorSliceAVX2(s, m []uint64) uint64
 func _popcntRunStartsAVX2(s []uint64) uint64
 
 // useAVX2 selects the AVX2 assembly implementations when the running CPU
-// supports AVX2. It is evaluated once at package initialization.
-var useAVX2 = _hasAVX2()
+// supports AVX2, and POPCNT, which counts the words left over by the vector
+// loops. It is evaluated once at package initialization.
+var useAVX2 = _hasAVX2() && cpu.X86.HasPOPCNT
 
 func popcntSlice(s []uint64) uint64 {
 	if useAVX512Popcnt {
