@@ -324,6 +324,8 @@ maskdone:
 // func _popcntRunStartsAVX2(s []uint64) uint64
 // Sum of popcount(s[i] &^ (s[i]<<1 | s[i-1]>>63)) for i >= 1, like
 // _popcntMaskSliceAVX2; s[i-1] comes from an unaligned load one word back.
+// Blocks of 8 zero words are skipped: it costs a little on dense bitmaps, but
+// without it, clustered bitmaps are slower than with the pure-Go version.
 TEXT ·_popcntRunStartsAVX2(SB), NOSPLIT, $0-32
 	MOVQ s_base+0(FP), SI
 	MOVQ s_len+8(FP), CX
@@ -333,23 +335,35 @@ TEXT ·_popcntRunStartsAVX2(SB), NOSPLIT, $0-32
 	DECQ CX                    // CX = words to count
 	ADDQ $8, SI                // SI = &s[i], -8(SI) = &s[i-1]
 	MOVQ CX, R8
-	SHRQ $2, R8
+	SHRQ $3, R8
 	JZ rstail
 	SETUP
 rsloop:
-	VMOVDQU -8(SI), Y6         // previous words
 	VMOVDQU (SI), Ydata
+	VMOVDQU 32(SI), Y8
+	VPOR Y8, Ydata, Y9
+	VPTEST Y9, Y9
+	JZ rsnext
+	VMOVDQU -8(SI), Y6         // previous words
+	VMOVDQU 24(SI), Y9
 	VPSRLQ $63, Y6, Y6         // carry of each word
+	VPSRLQ $63, Y9, Y9
 	VPSLLQ $1, Ydata, Y7
+	VPSLLQ $1, Y8, Y10
 	VPOR Y7, Y6, Y6            // Y6 = s<<1 | carry
+	VPOR Y10, Y9, Y9
 	VPANDN Ydata, Y6, Ydata    // Ydata = s &^ (s<<1 | carry)
+	VPANDN Y8, Y9, Y8
 	COUNTBLOCK
-	ADDQ $32, SI
+	VMOVDQA Y8, Ydata
+	COUNTBLOCK
+rsnext:
+	ADDQ $64, SI
 	DECQ R8
 	JNZ rsloop
 	HSUM
 rstail:
-	ANDL $3, CX
+	ANDL $7, CX
 	JZ rsdone
 rstailloop:
 	MOVQ (SI), DX

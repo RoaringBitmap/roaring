@@ -1302,11 +1302,38 @@ func (bc *bitmapContainer) numberOfRunsUpTo(limit int) int {
 	if bc.cardinality == 0 {
 		return 0
 	}
+	if !hasPopcntRunStarts() {
+		return bc.numberOfRunsUpToGo(limit)
+	}
 	b := bc.bitmap
 	numRuns := bits.OnesCount64(b[0] &^ (b[0] << 1))
 	for i := 1; i < len(b) && numRuns <= limit; i += runStartsChunkWords {
 		// the chunk starts with the previous word, which provides the carry
 		numRuns += int(popcntRunStarts(b[i-1 : min(i+runStartsChunkWords, len(b))]))
+	}
+	return numRuns
+}
+
+// numberOfRunsUpToGo is the pure-Go numberOfRunsUpTo: without SIMD, it pays to
+// check the limit after each block of 8 words.
+// Blocks of 8 zero words are skipped: OR-ing 8 words is cheaper than
+// counting them and, unlike a per-word check, adds no unpredictable branch.
+func (bc *bitmapContainer) numberOfRunsUpToGo(limit int) int {
+	numRuns := 0
+	var carry uint64 // highest bit of the previous word
+	for i := 0; i < len(bc.bitmap); i += 8 {
+		b := bc.bitmap[i : i+8 : i+8]
+		if b[0]|b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7] == 0 {
+			carry = 0
+			continue
+		}
+		for _, word := range b {
+			numRuns += bits.OnesCount64(word &^ (word<<1 | carry))
+			carry = word >> 63
+		}
+		if numRuns > limit {
+			return numRuns
+		}
 	}
 	return numRuns
 }

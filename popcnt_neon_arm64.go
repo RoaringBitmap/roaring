@@ -67,9 +67,13 @@ func popcntXorSlice(s, m []uint64) uint64 {
 	return popcntXorSliceGo(s, m)
 }
 
+// hasPopcntRunStarts must be true to call popcntRunStarts.
+func hasPopcntRunStarts() bool {
+	return useNEON
+}
+
+// popcntRunStarts counts run starts (set bits whose preceding bit is clear) in
+// s[1:]; s[0] only provides the carry.
 func popcntRunStarts(s []uint64) uint64 {
-	if useNEON {
-		return _popcntRunStartsNEON(s)
-	}
-	return popcntRunStartsGo(s)
+	return _popcntRunStartsNEON(s)
 }

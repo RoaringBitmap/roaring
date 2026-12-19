@@ -23,6 +23,12 @@ func popcntXorSlice(s, m []uint64) uint64 {
 	return popcntXorSliceGo(s, m)
 }
 
+// hasPopcntRunStarts reports whether popcntRunStarts has a SIMD kernel; if not,
+// numberOfRunsUpTo uses its pure-Go loop.
+func hasPopcntRunStarts() bool {
+	return false
+}
+
 func popcntRunStarts(s []uint64) uint64 {
-	return popcntRunStartsGo(s)
+	panic("popcntRunStarts needs a SIMD kernel")
 }

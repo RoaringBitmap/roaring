@@ -77,8 +77,10 @@ func testPopcntRunStartsKernel(t *testing.T, kernel func(s []uint64) uint64) {
 }
 
 func TestPopcntRunStarts(t *testing.T) {
-	t.Run("go", func(t *testing.T) { testPopcntRunStartsKernel(t, popcntRunStartsGo) })
-	t.Run("default", func(t *testing.T) { testPopcntRunStartsKernel(t, popcntRunStarts) })
+	if !hasPopcntRunStarts() {
+		t.Skip("no SIMD kernel")
+	}
+	testPopcntRunStartsKernel(t, popcntRunStarts)
 }
 
 func TestBitmapNumberOfRunsUpTo(t *testing.T) {
@@ -96,11 +98,12 @@ func TestBitmapNumberOfRunsUpTo(t *testing.T) {
 		}
 		require.Equal(t, want, bc.numberOfRuns(), "iter %d", iter)
 		for _, limit := range []int{0, 1, want / 2, want - 1, want, want + 1} {
-			got := bc.numberOfRunsUpTo(limit)
-			if want <= limit {
-				require.Equal(t, want, got, "iter %d, limit %d", iter, limit)
-			} else {
-				require.True(t, got > limit && got <= want, "iter %d, limit %d: %d runs, got %d", iter, limit, want, got)
+			for _, got := range []int{bc.numberOfRunsUpTo(limit), bc.numberOfRunsUpToGo(limit)} {
+				if want <= limit {
+					require.Equal(t, want, got, "iter %d, limit %d", iter, limit)
+				} else {
+					require.True(t, got > limit && got <= want, "iter %d, limit %d: %d runs, got %d", iter, limit, want, got)
+				}
 			}
 		}
 	}
