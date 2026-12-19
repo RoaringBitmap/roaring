@@ -11,6 +11,54 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestIsSubset(t *testing.T) {
+	empty := NewBitmap()
+	small := BitmapOf(1, 5, 70000, 1<<32, 1<<40)
+	assert.True(t, empty.IsSubset(empty))
+	assert.True(t, empty.IsSubset(small))
+	assert.False(t, small.IsSubset(empty))
+	assert.True(t, small.IsSubset(small))
+
+	super := BitmapOf(1, 2, 5, 70000, 1<<32, 1<<32+1, 1<<40)
+	assert.True(t, small.IsSubset(super))
+	assert.False(t, super.IsSubset(small))
+	assert.False(t, BitmapOf(1, 1<<32+2).IsSubset(super))
+	assert.False(t, BitmapOf(1<<33).IsSubset(super))
+	assert.True(t, BitmapOf(1<<40).IsSubset(super))
+
+	r := rand.New(rand.NewSource(99))
+	for i := 0; i < 200; i++ {
+		a := NewBitmap()
+		b := NewBitmap()
+		for j := 0; j < 3; j++ {
+			start := uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18))
+			end := start + uint64(r.Intn(1<<13))
+			b.AddRange(start, end)
+			if r.Intn(2) == 0 {
+				a.AddRange(start+uint64(r.Intn(100)), end)
+			}
+		}
+		for j := 0; j < r.Intn(5000); j++ {
+			v := uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18))
+			b.Add(v)
+			if r.Intn(3) != 0 {
+				a.Add(v)
+			}
+		}
+		if r.Intn(2) == 0 {
+			a.Add(uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18)))
+		}
+		if r.Intn(2) == 0 {
+			a.RunOptimize()
+		}
+		if r.Intn(2) == 0 {
+			b.RunOptimize()
+		}
+		assert.Equal(t, AndNot(a, b).IsEmpty(), a.IsSubset(b))
+		assert.Equal(t, AndNot(b, a).IsEmpty(), b.IsSubset(a))
+	}
+}
+
 func TestRoaringIntervalCheck(t *testing.T) {
 	r := BitmapOf(1, 2, 3, 1000)
 	rangeb := New()

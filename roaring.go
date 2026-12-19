@@ -1566,6 +1566,29 @@ func (rb *Bitmap) IntersectsWithInterval(x, y uint64) bool {
 	return true
 }
 
+// IsSubset checks whether every value in rb is also in x2, that is, whether
+// rb is a subset of x2. An empty bitmap is a subset of every bitmap.
+// Bitmaps are not modified and no intermediate bitmap is computed.
+func (rb *Bitmap) IsSubset(x2 *Bitmap) bool {
+	length1 := rb.highlowcontainer.size()
+	length2 := x2.highlowcontainer.size()
+	pos2 := -1
+	for pos1 := 0; pos1 < length1; pos1++ {
+		s1 := rb.highlowcontainer.getKeyAtIndex(pos1)
+		pos2 = x2.highlowcontainer.advanceUntil(s1, pos2)
+		if pos2 == length2 || x2.highlowcontainer.getKeyAtIndex(pos2) != s1 {
+			return false
+		}
+		c1 := rb.highlowcontainer.getContainerAtIndex(pos1)
+		c2 := x2.highlowcontainer.getContainerAtIndex(pos2)
+		card1 := c1.getCardinality()
+		if card1 > c2.getCardinality() || c1.andCardinality(c2) != card1 {
+			return false
+		}
+	}
+	return true
+}
+
 // Intersects checks whether two bitmap intersects, bitmaps are not modified
 func (rb *Bitmap) Intersects(x2 *Bitmap) bool {
 	pos1 := 0
