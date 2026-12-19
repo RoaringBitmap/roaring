@@ -133,6 +133,12 @@ func BenchmarkBitmapContainerRuns(b *testing.B) {
 				}
 			}
 		}},
+		{"alternating", func(bc *bitmapContainer) { // earliest exit
+			for i := range bc.bitmap {
+				bc.bitmap[i] = 0x5555555555555555
+			}
+			bc.computeCardinality()
+		}},
 		{"clustered", func(bc *bitmapContainer) { // mostly zero blocks
 			for i := 900; i < 1000; i++ {
 				bc.bitmap[i] = r.Uint64()

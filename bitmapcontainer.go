@@ -1294,7 +1294,10 @@ func (bc *bitmapContainer) numberOfRuns() int {
 }
 
 // runStartsChunkWords is how many words numberOfRunsUpTo counts between limit checks.
-const runStartsChunkWords = 128
+// A word has at most 32 run starts and toEfficientContainer allows at most 2048
+// runs, so exceeding the limit may take as few as 65 words: the first check is
+// after 72 words, the first block of 8 words and one chunk.
+const runStartsChunkWords = 64
 
 // numberOfRunsUpTo is numberOfRuns, but may stop counting and return
 // a partial count once it exceeds limit.
