@@ -125,7 +125,8 @@ func (ac *arrayContainer) iaddRange(firstOfRange, endx int) container {
 		return a.iaddRange(firstOfRange, endx)
 	}
 	if cap(ac.content) < newcardinality {
-		tmp := make([]uint16, newcardinality, newcardinality)
+		newCap := max(newcardinality, min(cap(ac.content)*2, arrayDefaultMaxSize))
+		tmp := make([]uint16, newcardinality, newCap)
 		copy(tmp[:indexstart], ac.content[:indexstart])
 		copy(tmp[indexstart+rangelength:], ac.content[indexend:])
 

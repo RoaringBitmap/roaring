@@ -762,3 +762,133 @@ func BenchmarkShortIteratorAdvanceArray(b *testing.B) {
 func BenchmarkShortIteratorNextArray(b *testing.B) {
 	benchmarkContainerIteratorNext(b, newArrayContainer())
 }
+
+func TestArrayContainerIaddRangeGrowth(t *testing.T) {
+	var c container = newArrayContainer()
+	var want [1 << 16]bool
+	wantCard := 0
+
+	addRange := func(start, end int) {
+		c = c.iaddRange(start, end)
+		for v := start; v < end; v++ {
+			if !want[v] {
+				want[v] = true
+				wantCard++
+			}
+		}
+		require.Equal(t, wantCard, c.getCardinality())
+		if wantCard <= arrayDefaultMaxSize {
+			ac, ok := c.(*arrayContainer)
+			require.True(t, ok, "expected *arrayContainer at cardinality %d", wantCard)
+			require.LessOrEqual(t, cap(ac.content), arrayDefaultMaxSize)
+		} else {
+			_, ok := c.(*bitmapContainer)
+			require.True(t, ok, "expected *bitmapContainer at cardinality %d", wantCard)
+		}
+	}
+
+	// Empty / inverted ranges are no-ops.
+	addRange(100, 100)
+	addRange(200, 100)
+
+	// Grow in the middle, then prepend, append, overlap, and join adjacent ranges.
+	addRange(10000, 10010)
+	addRange(5000, 5010)   // beginning
+	addRange(20000, 20010) // end
+	require.Equal(t, 40, cap(c.(*arrayContainer).content))
+	addRange(7500, 7510) // middle
+	addRange(5005, 5015) // overlapping
+	addRange(5015, 5025) // adjacent at end
+	addRange(4990, 5000) // adjacent at start
+
+	// Grow up to arrayDefaultMaxSize with small disjoint ranges.
+	capChanges := 0
+	prevCap := cap(c.(*arrayContainer).content)
+	for base := 30000; wantCard+4 <= arrayDefaultMaxSize; base += 6 {
+		addRange(base, base+4)
+		if curCap := cap(c.(*arrayContainer).content); curCap != prevCap {
+			capChanges++
+			prevCap = curCap
+		}
+	}
+	require.LessOrEqual(t, capChanges, 10)
+	if wantCard < arrayDefaultMaxSize {
+		addRange(60000, 60000+(arrayDefaultMaxSize-wantCard))
+	}
+	require.Equal(t, arrayDefaultMaxSize, c.getCardinality())
+	ac, ok := c.(*arrayContainer)
+	require.True(t, ok)
+	require.NoError(t, ac.validate())
+
+	// Crossing arrayDefaultMaxSize converts to bitmapContainer.
+	addRange(65000, 65010)
+	require.IsType(t, (*bitmapContainer)(nil), c)
+
+	for v := 0; v < 1<<16; v++ {
+		require.Equal(t, want[v], c.contains(uint16(v)), "mismatch at %d", v)
+	}
+}
+
+func TestArrayContainerIorRun16SmallRuns(t *testing.T) {
+	dst := NewBitmap()
+	for v := uint32(0); v < 200; v += 2 {
+		dst.Add(v)
+	}
+
+	want := dst.Clone()
+	for i := 0; i < 80; i++ {
+		src := NewBitmap()
+		runs := (i % arrayRunInsertMaxRuns) + 1
+		for r := 0; r < runs; r++ {
+			start := uint64(500 + i*200 + r*30)
+			src.AddRange(start, start+8)
+		}
+		src.RunOptimize()
+		dst.Or(src)
+
+		it := src.Iterator()
+		for it.HasNext() {
+			want.Add(it.Next())
+		}
+		require.True(t, dst.Equals(want), "mismatch after Or step %d", i)
+	}
+}
+
+func BenchmarkArrayContainerAddRangeGrowth(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		bm := NewBitmap()
+		bm.Add(0)
+		for base := uint64(10); base < 10000; base += 10 {
+			bm.AddRange(base, base+4)
+		}
+	}
+}
+
+func BenchmarkArrayContainerOrSmallRuns(b *testing.B) {
+	base := NewBitmap()
+	for v := uint32(0); v < 200; v += 2 {
+		base.Add(v)
+	}
+
+	inputs := make([]*Bitmap, 120)
+	for i := range inputs {
+		src := NewBitmap()
+		runs := (i % arrayRunInsertMaxRuns) + 1
+		for r := 0; r < runs; r++ {
+			start := uint64(1000 + i*100 + r*20)
+			src.AddRange(start, start+8)
+		}
+		src.RunOptimize()
+		inputs[i] = src
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		dst := base.Clone()
+		for _, src := range inputs {
+			dst.Or(src)
+		}
+	}
+}
