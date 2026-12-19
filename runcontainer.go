@@ -421,10 +421,14 @@ func intersectInterval16s(a, b interval16) (res interval16, isEmpty bool) {
 // union merges two runContainer16s, producing
 // a new runContainer16 with the union of rc and b.
 func (rc *runContainer16) union(b *runContainer16) *runContainer16 {
+	return &runContainer16{iv: rc.unionInto(nil, b)}
+}
+
+// unionInto appends the merged intervals of rc and b to m and returns the
+// resulting slice.
+func (rc *runContainer16) unionInto(m []interval16, b *runContainer16) []interval16 {
 	// rc is also known as 'a' here, but golint insisted we
 	// call it rc for consistency with the rest of the methods.
-
-	var m []interval16
 
 	alim := len(rc.iv)
 	blim := len(b.iv)
@@ -530,8 +534,7 @@ func (rc *runContainer16) union(b *runContainer16) *runContainer16 {
 		m = append(m, b.iv[nb:]...)
 	}
 
-	res := &runContainer16{iv: m}
-	return res
+	return m
 }
 
 // unionCardinality returns the cardinality of the merger of two runContainer16s,  the union of rc and b.
@@ -2355,7 +2358,13 @@ func (rc *runContainer16) inplaceUnion(rc2 *runContainer16) container {
 			rc.addInterval(p)
 		}
 	} else {
-		*rc = *rc.union(rc2)
+		var buf [256]interval16
+		merged := rc.unionInto(buf[:0], rc2)
+		if len(merged) <= cap(rc.iv) {
+			rc.iv = append(rc.iv[:0], merged...)
+		} else {
+			rc.iv = slices.Clone(merged)
+		}
 	}
 	return rc.toEfficientContainer()
 }
