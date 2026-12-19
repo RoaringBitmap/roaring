@@ -121,3 +121,16 @@ func TestNEONPopcntDifferential(t *testing.T) {
 		}
 	}
 }
+
+func TestPopcntRunStartsNEON(t *testing.T) {
+	testPopcntRunStartsKernel(t, _popcntRunStartsNEON)
+}
+
+func TestBitmapNumberOfRunsUpToNEON(t *testing.T) {
+	saved := useNEON
+	defer func() { useNEON = saved }()
+	for _, on := range []bool{false, true} {
+		useNEON = on
+		t.Run(map[bool]string{false: "scalar", true: "neon"}[on], TestBitmapNumberOfRunsUpTo)
+	}
+}

@@ -24,8 +24,12 @@ func popcntOrSliceAVX512(s, m []uint64) uint64
 //go:noescape
 func popcntXorSliceAVX512(s, m []uint64) uint64
 
+//go:noescape
+func popcntRunStartsAVX512(s []uint64) uint64
+
 // useAVX512Popcnt selects the AVX-512 implementations when the running CPU has
-// AVX512_VPOPCNTDQ. x/sys/cpu verifies that the operating system saves the
+// AVX512_VPOPCNTDQ, and POPCNT, which counts the words left over by the vector
+// loops. x/sys/cpu verifies that the operating system saves the
 // opmask and ZMM state, and honors GODEBUG=cpu.avx512vpopcntdq=off so the path
 // can be disabled at run time. Evaluated once at package initialization.
-var useAVX512Popcnt = cpu.X86.HasAVX512VPOPCNTDQ
+var useAVX512Popcnt = cpu.X86.HasAVX512VPOPCNTDQ && cpu.X86.HasPOPCNT

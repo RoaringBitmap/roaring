@@ -309,3 +309,74 @@ pm_done:
 	VZEROUPPER
 	MOVQ AX, ret+48(FP)
 	RET
+
+// func popcntRunStartsAVX512(s []uint64) uint64
+// Sum of popcount(s[i] &^ (s[i]<<1 | s[i-1]>>63)) for i >= 1; s[i-1] comes
+// from an unaligned load one word back. VPTERNLOGQ $0x10 is A &^ B &^ C.
+TEXT ·popcntRunStartsAVX512(SB), NOSPLIT, $0-32
+	MOVQ s_base+0(FP), SI
+	MOVQ s_len+8(FP), DX
+	XORQ AX, AX
+	TESTQ DX, DX
+	JZ    pr_done
+	DECQ  DX              // DX = words to count
+	ADDQ  $8, SI          // SI = &s[i], -8(SI) = &s[i-1]
+	ZEROACC
+	MOVQ  DX, CX
+	SHRQ  $5, CX
+	TESTQ CX, CX
+	JZ    pr_tail
+
+pr_loop:
+	VMOVDQU64  (SI), Z0
+	VMOVDQU64  64(SI), Z1
+	VMOVDQU64  128(SI), Z2
+	VMOVDQU64  192(SI), Z3
+	VPSRLQ     $63, -8(SI), Z8   // carry of each word
+	VPSRLQ     $63, 56(SI), Z9
+	VPSRLQ     $63, 120(SI), Z10
+	VPSRLQ     $63, 184(SI), Z11
+	VPSLLQ     $1, Z0, Z12
+	VPSLLQ     $1, Z1, Z13
+	VPSLLQ     $1, Z2, Z14
+	VPSLLQ     $1, Z3, Z15
+	VPTERNLOGQ $0x10, Z8, Z12, Z0 // Z0 = s &^ (s<<1) &^ carry
+	VPTERNLOGQ $0x10, Z9, Z13, Z1
+	VPTERNLOGQ $0x10, Z10, Z14, Z2
+	VPTERNLOGQ $0x10, Z11, Z15, Z3
+	VPOPCNTQ   Z0, Z0
+	VPOPCNTQ   Z1, Z1
+	VPOPCNTQ   Z2, Z2
+	VPOPCNTQ   Z3, Z3
+	VPADDQ     Z0, Z4, Z4
+	VPADDQ     Z1, Z5, Z5
+	VPADDQ     Z2, Z6, Z6
+	VPADDQ     Z3, Z7, Z7
+	ADDQ       $256, SI
+	DECQ       CX
+	JNZ        pr_loop
+
+pr_tail:
+	FOLDACC
+	HSUM512(AX)
+	ANDQ $31, DX
+	JZ   pr_done
+
+pr_scalar:
+	MOVQ    (SI), BX
+	MOVQ    -8(SI), R9
+	SHRQ    $63, R9
+	LEAQ    (BX)(BX*1), R10 // s<<1
+	ORQ     R10, R9
+	NOTQ    R9
+	ANDQ    BX, R9          // s &^ (s<<1 | carry), one word
+	POPCNTQ R9, R9
+	ADDQ    R9, AX
+	ADDQ    $8, SI
+	DECQ    DX
+	JNZ     pr_scalar
+
+pr_done:
+	VZEROUPPER
+	MOVQ AX, ret+24(FP)
+	RET
