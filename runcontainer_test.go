@@ -2810,3 +2810,36 @@ func TestRunContainerToBitmapContainerCardinality(t *testing.T) {
 	assert.Equal(t, int(popcntSlice(bc.bitmap)), bc.getCardinality())
 	assert.True(t, bc.equals(rc))
 }
+
+func TestRunContainerAddRangeReusesStorage(t *testing.T) {
+	runs := make([]interval16, 1, 3)
+	runs[0] = newInterval16Range(0, 9)
+	rc := newRunContainer16TakeOwnership(runs)
+	rc.iaddRange(65530, 65536)
+	rc.iaddRange(20, 30)
+	assert.Equal(t, []interval16{
+		newInterval16Range(0, 9),
+		newInterval16Range(20, 29),
+		newInterval16Range(65530, 65535),
+	}, rc.iv)
+
+	// Bridge all three runs, including the last value of the container.
+	rc.iaddRange(10, 65530)
+	assert.Equal(t, []interval16{newInterval16Range(0, 65535)}, rc.iv)
+	assert.Same(t, &runs[0], &rc.iv[0])
+}
+
+func BenchmarkRunContainerAddRange(b *testing.B) {
+	for _, n := range []int{2, 1024} {
+		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				bm := NewBitmap()
+				for j := 0; j < n; j++ {
+					start := uint64(j * 64)
+					bm.AddRange(start, start+16)
+				}
+			}
+		})
+	}
+}
