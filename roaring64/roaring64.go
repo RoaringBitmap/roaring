@@ -1291,6 +1291,9 @@ func Roaring32AsRoaring64(bm32 *roaring.Bitmap) *Bitmap {
 
 func roaring32AsRoaring64(bm32 *roaring.Bitmap, key uint32) *Bitmap {
 	rb := NewBitmap()
+	if bm32.IsEmpty() {
+		return rb
+	}
 	rb.highlowcontainer.resize(0)
 	rb.highlowcontainer.keys = append(rb.highlowcontainer.keys, key)
 	rb.highlowcontainer.containers = append(rb.highlowcontainer.containers, bm32)
