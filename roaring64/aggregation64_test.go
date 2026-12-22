@@ -261,6 +261,44 @@ func TestParOrSingleInputIsCopy(t *testing.T) {
 	assert.Equal(t, uint64(2), a.GetCardinality())
 }
 
+func TestParOrDoesNotModifyInputSlice(t *testing.T) {
+	a, b := BitmapOf(1), BitmapOf(1<<40)
+	bitmaps := []*Bitmap{New(), a, New(), b}
+	inputs := append([]*Bitmap(nil), bitmaps...)
+	result := ParOr(0, bitmaps...)
+	assert.True(t, result.Equals(BitmapOf(1, 1<<40)))
+	assert.Equal(t, inputs, bitmaps)
+}
+
+func TestParOrEmptyInputs(t *testing.T) {
+	e := New()
+	a, b, c := BitmapOf(1), BitmapOf(2), BitmapOf(3, 5<<32)
+	for _, bitmaps := range [][]*Bitmap{
+		{e},
+		{e, e, e},
+		{e, a, e},    // one non-empty input
+		{e, a, b, e}, // a single key
+		{e, e, c},    // several keys, the first two inputs are empty
+		{c, e, a, e, b},
+		{e, a, e, c, e, b},
+	} {
+		expected := New()
+		for _, bm := range bitmaps {
+			expected.Or(bm)
+		}
+		for _, p := range []int{0, 1, 2, 4} {
+			result := ParOr(p, bitmaps...)
+			assert.True(t, result.Equals(expected))
+
+			// the result must not share storage with the inputs
+			result.Add(7)
+			for _, bm := range bitmaps {
+				assert.False(t, bm.Contains(7))
+			}
+		}
+	}
+}
+
 func TestParAggregations(t *testing.T) {
 	for _, p := range [...]int{0, 1, 2, 4} {
 		//andFunc := func(bitmaps ...*Bitmap) *Bitmap {
