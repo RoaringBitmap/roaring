@@ -261,6 +261,15 @@ func TestParOrSingleInputIsCopy(t *testing.T) {
 	assert.Equal(t, uint64(2), a.GetCardinality())
 }
 
+func TestParOrDoesNotModifyInputSlice(t *testing.T) {
+	a, b := BitmapOf(1), BitmapOf(1<<40)
+	bitmaps := []*Bitmap{New(), a, New(), b}
+	inputs := append([]*Bitmap(nil), bitmaps...)
+	result := ParOr(0, bitmaps...)
+	assert.True(t, result.Equals(BitmapOf(1, 1<<40)))
+	assert.Equal(t, inputs, bitmaps)
+}
+
 func TestParAggregations(t *testing.T) {
 	for _, p := range [...]int{0, 1, 2, 4} {
 		//andFunc := func(bitmaps ...*Bitmap) *Bitmap {

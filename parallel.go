@@ -349,7 +349,7 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	var lKey uint16 = MaxUint16
 	var hKey uint16
 
-	bitmapsFiltered := bitmaps[:0]
+	bitmapsFiltered := make([]*Bitmap, 0, len(bitmaps))
 	for _, b := range bitmaps {
 		if !b.IsEmpty() {
 			bitmapsFiltered = append(bitmapsFiltered, b)
