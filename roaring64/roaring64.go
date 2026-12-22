@@ -213,12 +213,14 @@ func (rb *Bitmap) ToArray() []uint64 {
 	array := make([]uint64, rb.GetCardinality())
 	pos := 0
 	pos2 := uint64(0)
+	var iter roaring.ManyIntIterator
 
 	for pos < rb.highlowcontainer.size() {
 		hs := uint64(rb.highlowcontainer.getKeyAtIndex(pos)) << 32
 		c := rb.highlowcontainer.getContainerAtIndex(pos)
 		pos++
-		c.ManyIterator().NextMany64(hs, array[pos2:])
+		iter.Initialize(c)
+		iter.NextMany64(hs, array[pos2:])
 		pos2 += c.GetCardinality()
 	}
 	return array
@@ -992,24 +994,17 @@ func (rb *Bitmap) AddMany(dat []uint64) {
 		return
 	}
 
-	start, batchHighBits := 0, highbits(dat[0])
-	for end := 1; end < len(dat); end++ {
-		hi := highbits(dat[end])
-		if hi != batchHighBits {
-			batch := make([]uint32, end-start)
-			for i := 0; i < end-start; i++ {
-				batch[i] = lowbits(dat[start+i])
-			}
+	// The containers do not retain batch, so we can reuse a buffer on the stack.
+	var buf [128]uint32
+	batch := buf[:0]
+	batchHighBits := highbits(dat[0])
+	for _, x := range dat {
+		if hi := highbits(x); hi != batchHighBits || len(batch) == len(buf) {
 			rb.getOrCreateContainer(batchHighBits).AddMany(batch)
-
+			batch = batch[:0]
 			batchHighBits = hi
-			start = end
 		}
-	}
-
-	batch := make([]uint32, len(dat)-start)
-	for i := 0; i < len(dat)-start; i++ {
-		batch[i] = lowbits(dat[start+i])
+		batch = append(batch, lowbits(x))
 	}
 	rb.getOrCreateContainer(batchHighBits).AddMany(batch)
 }
