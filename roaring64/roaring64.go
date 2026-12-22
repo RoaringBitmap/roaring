@@ -992,26 +992,35 @@ func (rb *Bitmap) AddMany(dat []uint64) {
 		return
 	}
 
+	// Reuse the conversion buffer between consecutive high-bit groups.
+	// AddMany consumes these low bits without retaining the slice.
+	var scratch [64]uint32
+	batch := scratch[:]
+
 	start, batchHighBits := 0, highbits(dat[0])
 	for end := 1; end < len(dat); end++ {
 		hi := highbits(dat[end])
 		if hi != batchHighBits {
-			batch := make([]uint32, end-start)
+			if len(batch) < end-start {
+				batch = make([]uint32, end-start)
+			}
 			for i := 0; i < end-start; i++ {
 				batch[i] = lowbits(dat[start+i])
 			}
-			rb.getOrCreateContainer(batchHighBits).AddMany(batch)
+			rb.getOrCreateContainer(batchHighBits).AddMany(batch[:end-start])
 
 			batchHighBits = hi
 			start = end
 		}
 	}
 
-	batch := make([]uint32, len(dat)-start)
+	if len(batch) < len(dat)-start {
+		batch = make([]uint32, len(dat)-start)
+	}
 	for i := 0; i < len(dat)-start; i++ {
 		batch[i] = lowbits(dat[start+i])
 	}
-	rb.getOrCreateContainer(batchHighBits).AddMany(batch)
+	rb.getOrCreateContainer(batchHighBits).AddMany(batch[:len(dat)-start])
 }
 
 // getOrCreateContainer gets the roaring.Bitmap for key hb,
