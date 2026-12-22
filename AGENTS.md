@@ -26,6 +26,28 @@ The fuzzing harnesses (`FuzzSmat`, `FuzzSerializationBuffer`, `FuzzSerialization
 
 When triaging such reports, point to the validation requirement in the function documentation and the README example, and close as "not a bug / user error / documented behavior."
 
+## Bug Reports and Fixes
+
+We only accept bug reports, and pull requests fixing bugs, that concern our
+public API as documented in our [README](README.md) and in the package
+documentation ([roaring](https://pkg.go.dev/github.com/RoaringBitmap/roaring),
+[roaring64](https://pkg.go.dev/github.com/RoaringBitmap/roaring/roaring64)).
+
+Unexported functions are internal.
+We do not accept reports about what happens when an internal function is called
+directly.
+
+Before you report or fix a bug, check that it can be reproduced through the
+documented API: look at the callers, as they may already exclude the problematic
+input. Include a short program that calls only documented functions and shows
+the wrong behavior. If you cannot write one, do not open an issue or a pull
+request.
+
+## Pull Requests
+
+Before submitting a pull request, a human being must have read and approved the
+code.
+
 ## Building, Testing, and Conventions
 
 - This is a pure-Go library; there is no cgo. Use the standard Go toolchain.
