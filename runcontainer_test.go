@@ -2829,6 +2829,17 @@ func TestRunContainerAddRangeReusesStorage(t *testing.T) {
 	assert.Same(t, &runs[0], &rc.iv[0])
 }
 
+func TestRunContainerAddRangeReleasesStorage(t *testing.T) {
+	rc := newRunContainer16Range(0, 15)
+	for i := 64; i < 65536; i += 64 {
+		rc.iaddRange(i, i+16)
+	}
+
+	rc.iaddRange(16, 65536)
+	assert.Equal(t, []interval16{newInterval16Range(0, 65535)}, rc.iv)
+	assert.Less(t, cap(rc.iv), 256)
+}
+
 func BenchmarkRunContainerAddRange(b *testing.B) {
 	for _, n := range []int{2, 1024} {
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
