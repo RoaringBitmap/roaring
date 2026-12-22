@@ -17,15 +17,10 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	var lKey uint32 = maxUint32
 	var hKey uint32
 
-	bitmapsFiltered := make([]*Bitmap, 0, len(bitmaps))
 	for _, b := range bitmaps {
-		if !b.IsEmpty() {
-			bitmapsFiltered = append(bitmapsFiltered, b)
+		if b.IsEmpty() {
+			continue // no keys
 		}
-	}
-	bitmaps = bitmapsFiltered
-
-	for _, b := range bitmaps {
 		lKey = minOfUint32(lKey, b.highlowcontainer.keys[0])
 		hKey = maxOfUint32(hKey, b.highlowcontainer.keys[b.highlowcontainer.size()-1])
 	}
