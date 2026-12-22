@@ -491,6 +491,57 @@ func TestXorNEONDuplicateBearing(t *testing.T) {
 	}
 }
 
+// xrUnsorted drives the kernel past an exact-capacity buffer unless it checks its
+// output room: after two windows are copied, one window emits more than it consumes.
+func xrUnsorted() (a, b []uint16) {
+	a = append(xrSeq(0, 1, 16),
+		0x73, 0x1dd, 0x159, 0x77, 0xdb, 0x2d1, 0x1f7, 0x95, 0x259, 0x373, 0x31a, 0x346, 0x286, 0x23e, 0x16a, 0xaa,
+		0x39d)
+	b = append(xrSeq(16, 1, 16),
+		0x85, 0x323, 0x2af, 0x3d2, 0x2d3, 0x3a5, 0x2b4, 0x359, 0x131, 0x16f, 0x2ad, 0x2a9, 0x22e, 0xa2, 0x3ac, 0x76,
+		0x1e5, 0x97, 0x10f, 0x361, 0x213, 0x12a, 0x211, 0x155, 0x3d6)
+	return a, b
+}
+
+// The result on unsorted inputs is unspecified, but stores must stay within capacity.
+func TestXorNEONUnsortedStaysInBounds(t *testing.T) {
+	check := func(name string, a, b []uint16) {
+		t.Helper()
+		n := len(a) + len(b)
+		back := make([]uint16, n+64)
+		for j := range back {
+			back[j] = xrCanary
+		}
+		outLen, pos1, pos2 := xorKernelNEON(a, b, back[:n:n], &uniqshuf[0])
+		if outLen < 0 || outLen > n || pos1 < 0 || pos1 > len(a) || pos2 < 0 || pos2 > len(b) {
+			t.Fatalf("%s: kernel returned (%d, %d, %d) for lengths %d and %d", name, outLen, pos1, pos2, len(a), len(b))
+		}
+		for j := n; j < len(back); j++ {
+			if back[j] != xrCanary {
+				t.Fatalf("%s: wrote %d elements past the buffer", name, j-n+1)
+			}
+		}
+		// The tails must fit as well: this panics otherwise.
+		if got := exclusiveUnion2by2(a, b, back[:0:n]); got < 0 || got > n {
+			t.Fatalf("%s: length %d out of [0,%d]", name, got, n)
+		}
+	}
+	a, b := xrUnsorted()
+	check("crafted", a, b)
+	rng := rand.New(rand.NewSource(569))
+	for i := 0; i < 20000; i++ {
+		a = append(xrSeq(0, 1, 16), make([]uint16, 16+rng.Intn(17))...)
+		b = append(xrSeq(16, 1, 16), make([]uint16, 16+rng.Intn(17))...)
+		for j := 16; j < len(a); j++ {
+			a[j] = uint16(100 + rng.Intn(900))
+		}
+		for j := 16; j < len(b); j++ {
+			b[j] = uint16(100 + rng.Intn(900))
+		}
+		check(fmt.Sprintf("random%d", i), a, b)
+	}
+}
+
 // The raw kernel stops under 16 unread on a side and emits exactly the xor of the consumed prefixes.
 func TestXorNEONKernelExit(t *testing.T) {
 	rng := rand.New(rand.NewSource(777))

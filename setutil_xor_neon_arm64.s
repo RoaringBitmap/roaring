@@ -14,14 +14,19 @@
 // Lanes above x are dropped by an explicit compare, never by clamping them to
 // x, which would make a singleton x right before them read as a repeat.
 //
-// Entry needs 16 unread elements per side, so the output cursor stays at
-// least 32 elements short of cap(buffer) = len1+len2 and the four full-width
-// stores need no reserve. Output never aliases an input.
+// Entry needs 16 unread elements per side. On sorted inputs a step never emits
+// more than it consumes, so the output cursor stays at least 32 elements short
+// of cap(buffer) >= len1+len2, which is what the four full-width stores need.
+// Unsorted inputs (an invalid bitmap that was not validated) break that
+// accounting, so the loop also checks the output room and exits when it runs
+// out; the caller detects the excess output and redoes the merge in Go.
+// Output never aliases an input.
 //
 // Registers: R0/R1 input cursors, R3/R4 loop ends, R2 output cursor, R5 output
-// base, R6 uniqshuf, R12/R13 movemask constants, R20 = 8. V0-V3 windows and
-// then predecessor-equality masks, V4/V5 window maxima, V6 x, V16-V19 merged,
-// V20-V23 shuffles, V29 all ones, V30 = [0, FFFF x7], V31 zero.
+// base, R6 uniqshuf, R7 last output cursor with room for 32 elements, R12/R13
+// movemask constants, R20 = 8. V0-V3 windows and then predecessor-equality
+// masks, V4/V5 window maxima, V6 x, V16-V19 merged, V20-V23 shuffles, V29 all
+// ones, V30 = [0, FFFF x7], V31 zero.
 
 // Sort the bitonic pair u,v into lo,hi: transposed network, one TRN pair per
 // distance, ZIP to untranspose. Clobbers V14, V15, u, v.
@@ -121,6 +126,11 @@ TEXT ·xorKernelNEON(SB), NOSPLIT, $0-104
 	ADD  R4<<1, R1, R4
 	SUB  $32, R4, R4
 
+	// Last output cursor that still leaves room for 32 elements.
+	MOVD buffer_cap+64(FP), R7
+	ADD  R7<<1, R2, R7
+	SUB  $64, R7, R7
+
 	MOVD $0x0101010101010101, R12
 	MOVD $0x0102040810204080, R13
 	MOVD $8, R20
@@ -133,6 +143,8 @@ loop:
 	CMP R3, R0
 	BHI done
 	CMP R4, R1
+	BHI done
+	CMP R7, R2
 	BHI done
 
 	// A window wholly below the other side is copied as is; boundary equality
