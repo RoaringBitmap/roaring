@@ -1284,13 +1284,19 @@ func (rb *Bitmap) Validate() error {
 }
 
 // Roaring32AsRoaring64 inserts a 32-bit roaring bitmap into
-// a 64-bit roaring bitmap. No copy is made.
+// a 64-bit roaring bitmap. No copy is made: when bm32 is non-empty, the
+// result shares its storage. When bm32 is empty, the result is a new,
+// independent empty bitmap. Callers should not rely on changes to one
+// bitmap being reflected in the other.
 func Roaring32AsRoaring64(bm32 *roaring.Bitmap) *Bitmap {
 	return roaring32AsRoaring64(bm32, 0)
 }
 
 func roaring32AsRoaring64(bm32 *roaring.Bitmap, key uint32) *Bitmap {
 	rb := NewBitmap()
+	if bm32.IsEmpty() {
+		return rb
+	}
 	rb.highlowcontainer.resize(0)
 	rb.highlowcontainer.keys = append(rb.highlowcontainer.keys, key)
 	rb.highlowcontainer.containers = append(rb.highlowcontainer.containers, bm32)
