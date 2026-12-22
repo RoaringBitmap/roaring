@@ -2143,6 +2143,15 @@ func Test32As64(t *testing.T) {
 	assert.True(t, r64.Equals(r32asr64))
 }
 
+func Test32As64Empty(t *testing.T) {
+	r32asr64 := Roaring32AsRoaring64(roaring.New())
+	assert.True(t, r32asr64.IsEmpty())
+	assert.NoError(t, r32asr64.Validate())
+	assert.True(t, r32asr64.Equals(New()))
+	assert.Equal(t, New().String(), r32asr64.String())
+	assert.False(t, r32asr64.Iterator().HasNext())
+}
+
 func TestRoaringArray64Validation(t *testing.T) {
 	a := roaringArray64{}
 
