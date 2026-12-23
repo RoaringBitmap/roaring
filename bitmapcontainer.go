@@ -519,6 +519,19 @@ func (bc *bitmapContainer) orCardinality(a container) int {
 	panic("unsupported container type")
 }
 
+func (bc *bitmapContainer) iorRun16(x *runContainer16) container {
+	if x.isFull() {
+		return x.clone()
+	}
+	for i := range x.iv {
+		bc.iaddRange(int(x.iv[i].start), int(x.iv[i].last())+1)
+	}
+	if bc.isFull() {
+		return newRunContainer16Range(0, MaxUint16)
+	}
+	return bc
+}
+
 func (bc *bitmapContainer) ior(a container) container {
 	switch x := a.(type) {
 	case *arrayContainer:
@@ -526,17 +539,7 @@ func (bc *bitmapContainer) ior(a container) container {
 	case *bitmapContainer:
 		return bc.iorBitmap(x)
 	case *runContainer16:
-		if x.isFull() {
-			return x.clone()
-		}
-		for i := range x.iv {
-			bc.iaddRange(int(x.iv[i].start), int(x.iv[i].last())+1)
-		}
-		if bc.isFull() {
-			return newRunContainer16Range(0, MaxUint16)
-		}
-		// bc.computeCardinality()
-		return bc
+		return bc.iorRun16(x)
 	}
 	panic(fmt.Errorf("unsupported container type %T", a))
 }

@@ -398,6 +398,24 @@ func (rb *Bitmap) FromBuffer(buf []byte) (p int64, err error) {
 	return
 }
 
+// OrFromBuffer computes the union of rb and the serialized portable Roaring32
+// bitmap in buf, storing the result in rb and returning the exact number of
+// bytes consumed from buf.
+//
+// Unlike FromBuffer and FromUnsafeBytes, OrFromBuffer retains no references to
+// buf, so the caller may immediately reuse or mutate buf after it returns.
+//
+// Unlike FromBuffer and ReadFrom, OrFromBuffer validates its input in full,
+// including the content of the containers, before it modifies rb: it accepts
+// the inputs for which FromBuffer followed by Validate succeeds, and no others.
+// If buf is truncated or invalid, OrFromBuffer returns (0, err) and leaves rb
+// unchanged. It is therefore safe to use with untrusted inputs, and there is no
+// need to call Validate afterwards, provided that rb was valid to begin with and
+// that buf is not modified during the call.
+func (rb *Bitmap) OrFromBuffer(buf []byte) (int64, error) {
+	return rb.highlowcontainer.orFromBuffer(buf)
+}
+
 // RunOptimize converts each container to its most compact encoding: run-length encoding
 // where it is smaller, and an array or bitmap container where it is not.
 //
