@@ -41,6 +41,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/bits"
 	"slices"
 )
@@ -421,23 +422,27 @@ func intersectInterval16s(a, b interval16) (res interval16, isEmpty bool) {
 // union merges two runContainer16s, producing
 // a new runContainer16 with the union of rc and b.
 func (rc *runContainer16) union(b *runContainer16) *runContainer16 {
-	return &runContainer16{iv: rc.unionInto(nil, b)}
+	m, _, _ := rc.unionInto(nil, b, math.MaxInt)
+	return &runContainer16{iv: m}
 }
 
 // unionInto appends the merged intervals of rc and b to m and returns the
-// resulting slice.
-func (rc *runContainer16) unionInto(m []interval16, b *runContainer16) []interval16 {
+// resulting slice. It stops before m gets more than limit intervals: na and nb
+// are the numbers of intervals of rc and b that were merged. The intervals left
+// do not touch those in m, so merging them and appending them to m completes the
+// union, which then has more than limit intervals.
+func (rc *runContainer16) unionInto(m []interval16, b *runContainer16, limit int) (_ []interval16, na, nb int) {
 	// rc is also known as 'a' here, but golint insisted we
 	// call it rc for consistency with the rest of the methods.
 
 	alim := len(rc.iv)
 	blim := len(b.iv)
 
-	var na int // next from a
-	var nb int // next from b
+	// na and nb are the next from a and from b
 
 	// merged holds the current merge output, which might
 	// get additional merges before being appended to m.
+	// There is always room for it.
 	var merged interval16
 	var mergedUsed bool // is merged being used at the moment?
 
@@ -475,14 +480,23 @@ func (rc *runContainer16) unionInto(m []interval16, b *runContainer16) []interva
 				// copy every run that ends before the other side's next run
 				if cura.start < curb.start {
 					next := rc.indexOfIntervalAtOrAfter(int(curb.start)-1, na+1)
+					if next-na > limit-len(m) {
+						return m, na, nb
+					}
 					m = append(m, rc.iv[na:next]...)
 					na = next
 				} else {
 					next := b.indexOfIntervalAtOrAfter(int(cura.start)-1, nb+1)
+					if next-nb > limit-len(m) {
+						return m, na, nb
+					}
 					m = append(m, b.iv[nb:next]...)
 					nb = next
 				}
 			} else {
+				if len(m) >= limit {
+					return m, na, nb
+				}
 				merged = mergeInterval16s(cura, curb)
 				mergedUsed = true
 				na = rc.indexOfIntervalAtOrAfter(int(merged.last())+1, na+1)
@@ -527,6 +541,9 @@ func (rc *runContainer16) unionInto(m []interval16, b *runContainer16) []interva
 
 		m = append(m, merged)
 	}
+	if alim-na+blim-nb > limit-len(m) {
+		return m, na, nb
+	}
 	if na < alim {
 		m = append(m, rc.iv[na:]...)
 	}
@@ -534,7 +551,7 @@ func (rc *runContainer16) unionInto(m []interval16, b *runContainer16) []interva
 		m = append(m, b.iv[nb:]...)
 	}
 
-	return m
+	return m, alim, blim
 }
 
 // unionCardinality returns the cardinality of the merger of two runContainer16s,  the union of rc and b.
@@ -2363,49 +2380,46 @@ func (rc *runContainer16) inplaceUnion(rc2 *runContainer16) container {
 	return rc.toEfficientContainer()
 }
 
-// mergeRuns returns the merged intervals of rc and rc2, which must be distinct
-// and not empty.
+// mergeRuns returns the merged intervals of rc and rc2, which must be distinct.
 // It may use the memory of rc.iv.
 func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
-	i, present, _ := rc.search(int(rc2.iv[0].start))
-	if present && rc.iv[i].last() >= rc2.iv[len(rc2.iv)-1].last() {
-		return rc.iv // a single run of rc has all the values of rc2
-	}
-	total := len(rc.iv) + len(rc2.iv) // the most runs that the result can have
+	// The result often has few runs even if the inputs have many: look for more
+	// space only if it does not fit in this buffer.
 	var buf [256]interval16
-	if total <= len(buf) {
-		// the result often has fewer runs: merge first, then allocate if needed
-		merged := rc.unionInto(buf[:0], rc2)
-		if len(merged) <= cap(rc.iv) {
+	merged, na, nb := rc.unionInto(buf[:0], rc2, len(buf))
+	left, left2 := rc.iv[na:], rc2.iv[nb:]
+	total := len(merged) + len(left) + len(left2) // the most runs that the result can have
+	if len(merged) == total {
+		if total <= cap(rc.iv) {
 			return append(rc.iv[:0], merged...)
 		}
 		return slices.Clone(merged)
 	}
-	if total > cap(rc.iv) {
-		merged := rc.unionInto(make([]interval16, 0, total), rc2)
-		if len(merged) >= total/4 {
-			return merged // the unused space may serve for the next union
-		}
-		if len(merged) <= cap(rc.iv) {
-			return append(rc.iv[:0], merged...)
-		}
-		return slices.Clone(merged)
+	if total <= cap(rc.iv) {
+		// Move the runs left in rc to the end of the storage and merge from the
+		// start. The merge writes at most one run per run read, so with only
+		// len(left2) runs coming from elsewhere, it cannot overwrite a run not
+		// yet read.
+		storage := rc.iv[:total]
+		moved := storage[total-len(left):]
+		copy(moved, left)
+		return continueUnion(append(storage[:0], merged...), moved, left2)
 	}
-	// The runs of rc before the first run of rc2 stay in place, and those that
-	// this first run covers are dropped. Move the others to the end of the
-	// storage and merge from the start. The merge writes at most one run per run
-	// read, so with only len(rc2.iv) runs coming from elsewhere, it cannot
-	// overwrite a run not yet read.
-	first := rc2.iv[0]
-	kept := rc.indexOfIntervalAtOrAfter(int(first.start)-1, 0)
-	next := kept
-	if kept < len(rc.iv) && rc.iv[kept].start >= first.start {
-		next = rc.indexOfIntervalAtOrAfter(int(first.last())+1, kept)
+	union := continueUnion(append(make([]interval16, 0, total), merged...), left, left2)
+	if len(union) >= total/4 {
+		return union // the unused space may serve for the next union
 	}
-	storage := rc.iv[:total]
-	moved := runContainer16{iv: storage[len(rc2.iv)+next:]}
-	copy(moved.iv, rc.iv[next:])
-	return moved.unionInto(storage[:kept], rc2)
+	if len(union) <= cap(rc.iv) {
+		return append(rc.iv[:0], union...)
+	}
+	return slices.Clone(union)
+}
+
+// continueUnion appends to m the merged intervals of a and b.
+func continueUnion(m, a, b []interval16) []interval16 {
+	left, left2 := runContainer16{iv: a}, runContainer16{iv: b}
+	m, _, _ = left.unionInto(m, &left2, math.MaxInt)
+	return m
 }
 
 // addInterval adds the values of iv in place, merging the runs it touches.

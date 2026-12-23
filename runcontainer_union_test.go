@@ -245,3 +245,48 @@ func TestRunContainerInplaceUnionFirstRun(t *testing.T) {
 		require.NoError(t, rc.validate())
 	}
 }
+
+// If the result is small, there is no allocation, even if the containers have
+// many runs.
+func TestRunContainerInplaceUnionSmallResult(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	many := randomRuns(r, 100, 2000, 10, 10)
+	last := many.iv[len(many.iv)-1].last()
+	mid := many.iv[1000].start - 1
+	few := []interval16{newInterval16Range(0, mid-1), newInterval16Range(mid+1, last+5)}
+	want := unionValues(containerValues(many), containerValues(&runContainer16{iv: few}))
+
+	// the receiver has few runs
+	rc := &runContainer16{iv: slices.Clone(few)}
+	require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(many) }))
+	require.Equal(t, want, containerValues(rc))
+	require.Equal(t, 2, cap(rc.iv))
+
+	// the receiver has many runs, with and without spare capacity
+	for _, spare := range []int{0, 1000} {
+		storage := make([]interval16, len(many.iv), len(many.iv)+spare)
+		require.Zero(t, testing.AllocsPerRun(1, func() {
+			rc.iv = storage[:copy(storage, many.iv)]
+			rc.iv = rc.mergeRuns(&runContainer16{iv: few})
+		}))
+		require.Equal(t, want, containerValues(rc))
+	}
+}
+
+// unionInto may stop at any limit, and merging what is left completes the union.
+func TestRunContainerUnionIntoLimit(t *testing.T) {
+	r := rand.New(rand.NewSource(8))
+	for trial := 0; trial < 200; trial++ {
+		maxLen, maxGap := 1+r.Intn(60), 1+r.Intn(60)
+		a := randomRuns(r, r.Intn(1000), 1+r.Intn(60), maxLen, maxGap)
+		b := randomRuns(r, r.Intn(1000), 1+r.Intn(60), maxLen, maxGap)
+		want := a.union(b).iv
+		for limit := 0; limit <= len(want)+1; limit++ {
+			m, na, nb := a.unionInto(nil, b, limit)
+			require.LessOrEqual(t, len(m), limit)
+			finished := na == len(a.iv) && nb == len(b.iv)
+			require.Equal(t, limit >= len(want), finished)
+			require.Equal(t, want, continueUnion(m, a.iv[na:], b.iv[nb:]))
+		}
+	}
+}
