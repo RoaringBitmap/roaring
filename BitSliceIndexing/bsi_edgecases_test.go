@@ -261,3 +261,25 @@ func TestBSICompareValueMatchesNaive(t *testing.T) {
 		}
 	}
 }
+
+// Add must not modify its argument: a plane of the receiver that is an array
+// container is combined with a plane of the argument that is a bitmap container.
+func TestAddPreservesArgument(t *testing.T) {
+	b := NewBSI(1, 0)
+	for i := uint64(0); i < 65536; i += 2 {
+		b.SetValue(i, 1)
+	}
+	a := NewBSI(1, 0)
+	for i := uint64(1); i < 10; i += 2 {
+		a.SetValue(i, 1)
+	}
+	a.Add(b)
+	for i := uint64(0); i < 65536; i++ {
+		_, inB := b.GetValue(i)
+		require.Equal(t, i%2 == 0, inB, "column %d", i)
+		require.Equal(t, i%2 == 0, b.bA[0].Contains(uint32(i)), "column %d", i)
+		v, inA := a.GetValue(i)
+		require.Equal(t, i%2 == 0 || i < 10, inA, "column %d", i)
+		require.Equal(t, inA, v == 1, "column %d", i)
+	}
+}
