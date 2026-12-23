@@ -1783,8 +1783,12 @@ func (rc *runContainer16) AndNotRunContainer16(b *runContainer16) *runContainer1
 	if len(b.iv) == 0 || len(rc.iv) == 0 {
 		return rc
 	}
+	return &runContainer16{iv: rc.andNotInto(nil, b)}
+}
 
-	dst := newRunContainer16()
+// andNotInto appends the intervals of the difference between rc and b to m and
+// returns the resulting slice. Neither rc nor b may be empty.
+func (rc *runContainer16) andNotInto(m []interval16, b *runContainer16) []interval16 {
 	apos := 0
 	bpos := 0
 
@@ -1802,7 +1806,7 @@ func (rc *runContainer16) AndNotRunContainer16(b *runContainer16) *runContainer1
 		switch {
 		case alast < bstart:
 			// output the first run
-			dst.iv = append(dst.iv, newInterval16Range(astart, alast))
+			m = append(m, newInterval16Range(astart, alast))
 			apos++
 			if apos < alen {
 				astart = a.iv[apos].start
@@ -1821,7 +1825,7 @@ func (rc *runContainer16) AndNotRunContainer16(b *runContainer16) *runContainer1
 			// alast >= bstart
 			// blast >= astart
 			if astart < bstart {
-				dst.iv = append(dst.iv, newInterval16Range(astart, bstart-1))
+				m = append(m, newInterval16Range(astart, bstart-1))
 			}
 			if alast > blast {
 				astart = blast + 1
@@ -1835,14 +1839,14 @@ func (rc *runContainer16) AndNotRunContainer16(b *runContainer16) *runContainer1
 		}
 	}
 	if apos < alen {
-		dst.iv = append(dst.iv, newInterval16Range(astart, alast))
+		m = append(m, newInterval16Range(astart, alast))
 		apos++
 		if apos < alen {
-			dst.iv = append(dst.iv, a.iv[apos:]...)
+			m = append(m, a.iv[apos:]...)
 		}
 	}
 
-	return dst
+	return m
 }
 
 func (rc *runContainer16) numberOfRuns() (nr int) {
