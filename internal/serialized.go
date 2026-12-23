@@ -16,4 +16,7 @@ var (
 
 	// AndSerialized is like OrSerialized, for the intersection.
 	AndSerialized func(rb any, buf []byte)
+
+	// AndNotSerialized is like OrSerialized, for the difference.
+	AndNotSerialized func(rb any, buf []byte)
 )

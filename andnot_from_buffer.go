@@ -9,7 +9,12 @@ func (ra *roaringArray) andNotFromBuffer(buf []byte) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	ra.andNotFromValidatedBuffer(buf, hdr)
+	return int64(hdr.consumed), nil
+}
 
+// andNotFromValidatedBuffer is andNotFromBuffer for a buffer that was validated.
+func (ra *roaringArray) andNotFromValidatedBuffer(buf []byte, hdr parsedBufferHeader) {
 	length1 := len(ra.keys)
 	pos1 := 0
 	dst := 0
@@ -39,7 +44,6 @@ func (ra *roaringArray) andNotFromBuffer(buf []byte) (int64, error) {
 	}
 	ra.moveContainers(dst, pos1, length1)
 	ra.resize(dst + length1 - pos1)
-	return int64(hdr.consumed), nil
 }
 
 // moveContainers moves the containers in [begin, end) to dst, which must not
