@@ -438,6 +438,17 @@ func (rb *Bitmap) AndNotFromBuffer(buf []byte) (int64, error) {
 	return rb.highlowcontainer.andNotFromBuffer(buf)
 }
 
+// XorFromBuffer computes the symmetric difference of rb and the serialized
+// portable Roaring32 bitmap in buf, storing the result in rb and returning the
+// exact number of bytes consumed from buf.
+//
+// Like OrFromBuffer, it retains no references to buf and it validates its input
+// in full before it modifies rb: if buf is truncated or invalid, it returns
+// (0, err) and leaves rb unchanged. See OrFromBuffer for the details.
+func (rb *Bitmap) XorFromBuffer(buf []byte) (int64, error) {
+	return rb.highlowcontainer.xorFromBuffer(buf)
+}
+
 // RunOptimize converts each container to its most compact encoding: run-length encoding
 // where it is smaller, and an array or bitmap container where it is not.
 //

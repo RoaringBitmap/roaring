@@ -20,6 +20,10 @@ var fromBufferOps = []fromBufferOp{
 	{"Or", (*Bitmap).OrFromBuffer, Or, (*Bitmap).Or},
 	{"And", (*Bitmap).AndFromBuffer, And, (*Bitmap).And},
 	{"AndNot", (*Bitmap).AndNotFromBuffer, AndNot, (*Bitmap).AndNot},
+	{"Xor", (*Bitmap).XorFromBuffer, Xor, func(rb, x2 *Bitmap) {
+		// the method Xor may modify x2, and thus the buffer behind it
+		*rb = *Xor(rb, x2)
+	}},
 }
 
 // checkFromBufferOp applies op to dst and buf, and compares with FromBuffer,
