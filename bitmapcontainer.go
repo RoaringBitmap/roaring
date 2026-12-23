@@ -1290,12 +1290,17 @@ func (bc *bitmapContainer) uPrevSetBit(i uint) int {
 	return -1
 }
 
-// numberOfRuns counts run starts: set bits whose preceding bit is clear.
-// Blocks of 8 zero words are skipped: OR-ing 8 words is cheaper than
-// counting them and, unlike a per-word check, adds no unpredictable branch.
+// numberOfRuns counts run starts: set bits whose preceding bit is clear
+// (see popcntRunStarts).
 func (bc *bitmapContainer) numberOfRuns() int {
 	return bc.numberOfRunsUpTo(math.MaxInt)
 }
+
+// runStartsChunkWords is how many words numberOfRunsUpTo counts between limit checks.
+// A word has at most 32 run starts and toEfficientContainer allows at most 2048
+// runs, so exceeding the limit may take as few as 65 words: the first check is
+// after 72 words, the first block of 8 words and one chunk.
+const runStartsChunkWords = 64
 
 // numberOfRunsUpTo is numberOfRuns, but may stop counting and return
 // a partial count once it exceeds limit.
@@ -1303,7 +1308,30 @@ func (bc *bitmapContainer) numberOfRunsUpTo(limit int) int {
 	if bc.cardinality == 0 {
 		return 0
 	}
+	if !hasPopcntRunStarts() {
+		return bc.numberOfRunsUpToGo(limit)
+	}
+	b := bc.bitmap
+	numRuns := 0
+	var carry uint64
+	// The first block is counted here, so that the blocks of 8 words that the
+	// kernels skip when they are zero are aligned with the container.
+	for _, word := range b[:8] {
+		numRuns += bits.OnesCount64(word &^ (word<<1 | carry))
+		carry = word >> 63
+	}
+	for i := 8; i < len(b) && numRuns <= limit; i += runStartsChunkWords {
+		// the chunk starts with the previous word, which provides the carry
+		numRuns += int(popcntRunStarts(b[i-1 : min(i+runStartsChunkWords, len(b))]))
+	}
+	return numRuns
+}
 
+// numberOfRunsUpToGo is the pure-Go numberOfRunsUpTo: without SIMD, it pays to
+// check the limit after each block of 8 words.
+// Blocks of 8 zero words are skipped: OR-ing 8 words is cheaper than
+// counting them and, unlike a per-word check, adds no unpredictable branch.
+func (bc *bitmapContainer) numberOfRunsUpToGo(limit int) int {
 	numRuns := 0
 	var carry uint64 // highest bit of the previous word
 	for i := 0; i < len(bc.bitmap); i += 8 {

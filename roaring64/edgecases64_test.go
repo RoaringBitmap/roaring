@@ -702,6 +702,23 @@ func TestEdge64NextManyAcrossHighKeyBoundary(t *testing.T) {
 	assert.Equal(t, 0, it.NextMany(one))
 }
 
+// AddMany and ToArray go through the values one group of high bits at a time.
+func TestEdge64AddManyToArrayGroups(t *testing.T) {
+	var values []uint64
+	for hi, size := range []int{1, 127, 128, 129, 1000, 3} {
+		for i := 0; i < size; i++ {
+			values = append(values, uint64(hi)<<32|uint64(i*1000))
+		}
+	}
+	rb := NewBitmap()
+	rb.AddMany(values)
+	assert.Equal(t, values, rb.ToArray())
+
+	assert.Zero(t, testing.AllocsPerRun(10, func() { rb.AddMany(values) }))
+	// the array and the iterator
+	assert.LessOrEqual(t, testing.AllocsPerRun(10, func() { rb.ToArray() }), 2.0)
+}
+
 // B1
 func TestEdge64AddManyUnsortedWithDuplicates(t *testing.T) {
 	M := edgeM

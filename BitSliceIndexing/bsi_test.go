@@ -369,6 +369,17 @@ func TestAdd(t *testing.T) {
 
 }
 
+func TestAddToItself(t *testing.T) {
+	bsi := NewDefaultBSI()
+	bsi.SetValue(1, -3)
+	bsi.SetValue(2, 4)
+	bsi.Add(bsi)
+	v, _ := bsi.GetValue(1)
+	assert.Equal(t, int64(-6), v)
+	v, _ = bsi.GetValue(2)
+	assert.Equal(t, int64(8), v)
+}
+
 func TestIncrement(t *testing.T) {
 	bsi := setup()
 	bsi.IncrementAll()

@@ -3,6 +3,8 @@
 
 package roaring
 
+import "golang.org/x/sys/cpu"
+
 // The functions below are implemented in popcnt_avx2_amd64.s using AVX2.
 // They are only used when the CPU supports AVX2 (see useAVX2); otherwise the
 // pure-Go fallbacks in popcnt_slices.go are used. This keeps behavior identical
@@ -27,9 +29,13 @@ func _popcntOrSliceAVX2(s, m []uint64) uint64
 //go:noescape
 func _popcntXorSliceAVX2(s, m []uint64) uint64
 
+//go:noescape
+func _popcntRunStartsAVX2(s []uint64) uint64
+
 // useAVX2 selects the AVX2 assembly implementations when the running CPU
-// supports AVX2. It is evaluated once at package initialization.
-var useAVX2 = _hasAVX2()
+// supports AVX2, and POPCNT, which counts the words left over by the vector
+// loops. It is evaluated once at package initialization.
+var useAVX2 = _hasAVX2() && cpu.X86.HasPOPCNT
 
 func popcntSlice(s []uint64) uint64 {
 	if useAVX512Popcnt {
@@ -79,4 +85,18 @@ func popcntXorSlice(s, m []uint64) uint64 {
 		return _popcntXorSliceAVX2(s, m)
 	}
 	return popcntXorSliceGo(s, m)
+}
+
+// hasPopcntRunStarts must be true to call popcntRunStarts.
+func hasPopcntRunStarts() bool {
+	return useAVX512Popcnt || useAVX2
+}
+
+// popcntRunStarts counts run starts (set bits whose preceding bit is clear) in
+// s[1:]; s[0] only provides the carry.
+func popcntRunStarts(s []uint64) uint64 {
+	if useAVX512Popcnt {
+		return popcntRunStartsAVX512(s)
+	}
+	return _popcntRunStartsAVX2(s)
 }

@@ -75,3 +75,10 @@ func BenchmarkPopcntAndSliceAVX512(b *testing.B) {
 	}
 	_ = sink
 }
+
+func TestPopcntRunStartsAVX512(t *testing.T) {
+	if !useAVX512Popcnt {
+		t.Skip("AVX512_VPOPCNTDQ not available")
+	}
+	testPopcntRunStartsKernel(t, popcntRunStartsAVX512)
+}

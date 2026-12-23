@@ -19,6 +19,9 @@ type multipleContainers struct {
 	key        uint16
 	containers []container
 	idx        int
+	// buf, when not nil, is the pooled slice that backs containers;
+	// it is returned to its pool once the containers have been consumed.
+	buf *[]container
 }
 
 type keyedContainer struct {
@@ -89,6 +92,7 @@ func (h *bitmapContainerHeap) Next(containers []container) multipleContainers {
 		key,
 		containers,
 		-1,
+		nil,
 	}
 }
 
@@ -201,9 +205,12 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	resultChan := make(chan keyedContainer, 32)
 	expectedKeysChan := make(chan int)
 
+	// The pool stores pointers to slices: putting a slice value into a
+	// sync.Pool would allocate a new interface value each time (SA6002).
 	pool := sync.Pool{
 		New: func() interface{} {
-			return make([]container, 0, len(bitmaps))
+			s := make([]container, 0, len(bitmaps))
+			return &s
 		},
 	}
 
@@ -221,7 +228,8 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 				input.idx,
 			}
 			resultChan <- kx
-			pool.Put(input.containers[:0])
+			*input.buf = input.containers[:0]
+			pool.Put(input.buf)
 		}
 	}
 
@@ -233,16 +241,19 @@ func ParHeapOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 
 	idx := 0
 	for h.Len() > 0 {
-		ck := h.Next(pool.Get().([]container))
+		buf := pool.Get().(*[]container)
+		ck := h.Next(*buf)
 		if len(ck.containers) == 1 {
 			resultChan <- keyedContainer{
 				ck.key,
 				ck.containers[0].clone(), // the result must not share it with the input
 				idx,
 			}
-			pool.Put(ck.containers[:0])
+			*buf = ck.containers[:0]
+			pool.Put(buf)
 		} else {
 			ck.idx = idx
+			ck.buf = buf
 			inputChan <- ck
 		}
 		idx++
@@ -338,15 +349,10 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	var lKey uint16 = MaxUint16
 	var hKey uint16
 
-	bitmapsFiltered := bitmaps[:0]
 	for _, b := range bitmaps {
-		if !b.IsEmpty() {
-			bitmapsFiltered = append(bitmapsFiltered, b)
+		if b.IsEmpty() {
+			continue // no keys
 		}
-	}
-	bitmaps = bitmapsFiltered
-
-	for _, b := range bitmaps {
 		lKey = minOfUint16(lKey, b.highlowcontainer.keys[0])
 		hKey = maxOfUint16(hKey, b.highlowcontainer.keys[b.highlowcontainer.size()-1])
 	}

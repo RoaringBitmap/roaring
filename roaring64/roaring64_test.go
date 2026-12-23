@@ -11,6 +11,54 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestIsSubset(t *testing.T) {
+	empty := NewBitmap()
+	small := BitmapOf(1, 5, 70000, 1<<32, 1<<40)
+	assert.True(t, empty.IsSubset(empty))
+	assert.True(t, empty.IsSubset(small))
+	assert.False(t, small.IsSubset(empty))
+	assert.True(t, small.IsSubset(small))
+
+	super := BitmapOf(1, 2, 5, 70000, 1<<32, 1<<32+1, 1<<40)
+	assert.True(t, small.IsSubset(super))
+	assert.False(t, super.IsSubset(small))
+	assert.False(t, BitmapOf(1, 1<<32+2).IsSubset(super))
+	assert.False(t, BitmapOf(1<<33).IsSubset(super))
+	assert.True(t, BitmapOf(1<<40).IsSubset(super))
+
+	r := rand.New(rand.NewSource(99))
+	for i := 0; i < 200; i++ {
+		a := NewBitmap()
+		b := NewBitmap()
+		for j := 0; j < 3; j++ {
+			start := uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18))
+			end := start + uint64(r.Intn(1<<13))
+			b.AddRange(start, end)
+			if r.Intn(2) == 0 {
+				a.AddRange(start+uint64(r.Intn(100)), end)
+			}
+		}
+		for j := 0; j < r.Intn(5000); j++ {
+			v := uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18))
+			b.Add(v)
+			if r.Intn(3) != 0 {
+				a.Add(v)
+			}
+		}
+		if r.Intn(2) == 0 {
+			a.Add(uint64(r.Intn(4))<<32 | uint64(r.Intn(1<<18)))
+		}
+		if r.Intn(2) == 0 {
+			a.RunOptimize()
+		}
+		if r.Intn(2) == 0 {
+			b.RunOptimize()
+		}
+		assert.Equal(t, AndNot(a, b).IsEmpty(), a.IsSubset(b))
+		assert.Equal(t, AndNot(b, a).IsEmpty(), b.IsSubset(a))
+	}
+}
+
 func TestRoaringIntervalCheck(t *testing.T) {
 	r := BitmapOf(1, 2, 3, 1000)
 	rangeb := New()
@@ -1961,6 +2009,24 @@ func TestBitmapFlipMaxRangeEnd(t *testing.T) {
 	assert.EqualValues(t, roaring.MaxRange, bm.GetCardinality())
 }
 
+func TestFlipLeavesExclusiveEndContainerShared(t *testing.T) {
+	const boundary uint64 = 1 << 32
+	original := BitmapOf(boundary-1, boundary, boundary+1)
+	original.SetCopyOnWrite(true)
+	endContainer := original.highlowcontainer.getContainerAtIndex(1)
+
+	inPlace := original.Clone()
+	inPlace.Flip(boundary-1, boundary)
+	assert.Equal(t, []uint64{boundary, boundary + 1}, inPlace.ToArray())
+	assert.Same(t, endContainer, inPlace.highlowcontainer.getContainerAtIndex(0))
+
+	flipped := Flip(original, boundary-1, boundary)
+	assert.Equal(t, []uint64{boundary, boundary + 1}, flipped.ToArray())
+	assert.Same(t, endContainer, flipped.highlowcontainer.getContainerAtIndex(0))
+
+	assert.Equal(t, []uint64{boundary - 1, boundary, boundary + 1}, original.ToArray())
+}
+
 func TestSerialization(t *testing.T) {
 	array := []uint64{123, 0xA00000000A, 0xAFFFFFFF7, 0xFFFFFFFFF}
 	bmp := New()
@@ -2075,6 +2141,15 @@ func Test32As64(t *testing.T) {
 	r32asr64 := Roaring32AsRoaring64(r32)
 	assert.True(t, r32asr64.Equals(r64))
 	assert.True(t, r64.Equals(r32asr64))
+}
+
+func Test32As64Empty(t *testing.T) {
+	r32asr64 := Roaring32AsRoaring64(roaring.New())
+	assert.True(t, r32asr64.IsEmpty())
+	assert.NoError(t, r32asr64.Validate())
+	assert.True(t, r32asr64.Equals(New()))
+	assert.Equal(t, New().String(), r32asr64.String())
+	assert.False(t, r32asr64.Iterator().HasNext())
 }
 
 func TestRoaringArray64Validation(t *testing.T) {

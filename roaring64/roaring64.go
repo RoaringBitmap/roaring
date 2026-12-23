@@ -213,12 +213,14 @@ func (rb *Bitmap) ToArray() []uint64 {
 	array := make([]uint64, rb.GetCardinality())
 	pos := 0
 	pos2 := uint64(0)
+	var iter roaring.ManyIntIterator
 
 	for pos < rb.highlowcontainer.size() {
 		hs := uint64(rb.highlowcontainer.getKeyAtIndex(pos)) << 32
 		c := rb.highlowcontainer.getContainerAtIndex(pos)
 		pos++
-		c.ManyIterator().NextMany64(hs, array[pos2:])
+		iter.Initialize(c)
+		iter.NextMany64(hs, array[pos2:])
 		pos2 += c.GetCardinality()
 	}
 	return array
@@ -578,6 +580,28 @@ main:
 		}
 	}
 	return answer
+}
+
+// IsSubset checks whether every value in rb is also in x2, that is, whether
+// rb is a subset of x2. An empty bitmap is a subset of every bitmap.
+// Bitmaps are not modified and no intermediate bitmap is computed.
+func (rb *Bitmap) IsSubset(x2 *Bitmap) bool {
+	length1 := rb.highlowcontainer.size()
+	length2 := x2.highlowcontainer.size()
+	pos2 := -1
+	for pos1 := 0; pos1 < length1; pos1++ {
+		s1 := rb.highlowcontainer.getKeyAtIndex(pos1)
+		pos2 = x2.highlowcontainer.advanceUntil(s1, pos2)
+		if pos2 == length2 || x2.highlowcontainer.getKeyAtIndex(pos2) != s1 {
+			return false
+		}
+		c1 := rb.highlowcontainer.getContainerAtIndex(pos1)
+		c2 := x2.highlowcontainer.getContainerAtIndex(pos2)
+		if !c1.IsSubset(c2) {
+			return false
+		}
+	}
+	return true
 }
 
 // Intersects checks whether two bitmap intersects, bitmaps are not modified
@@ -970,24 +994,17 @@ func (rb *Bitmap) AddMany(dat []uint64) {
 		return
 	}
 
-	start, batchHighBits := 0, highbits(dat[0])
-	for end := 1; end < len(dat); end++ {
-		hi := highbits(dat[end])
-		if hi != batchHighBits {
-			batch := make([]uint32, end-start)
-			for i := 0; i < end-start; i++ {
-				batch[i] = lowbits(dat[start+i])
-			}
+	// The containers do not retain batch, so we can reuse a buffer on the stack.
+	var buf [128]uint32
+	batch := buf[:0]
+	batchHighBits := highbits(dat[0])
+	for _, x := range dat {
+		if hi := highbits(x); hi != batchHighBits || len(batch) == len(buf) {
 			rb.getOrCreateContainer(batchHighBits).AddMany(batch)
-
+			batch = batch[:0]
 			batchHighBits = hi
-			start = end
 		}
-	}
-
-	batch := make([]uint32, len(dat)-start)
-	for i := 0; i < len(dat)-start; i++ {
-		batch[i] = lowbits(dat[start+i])
+		batch = append(batch, lowbits(x))
 	}
 	rb.getOrCreateContainer(batchHighBits).AddMany(batch)
 }
@@ -1020,10 +1037,10 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 
 	hbStart := uint64(highbits(rangeStart))
 	lbStart := uint64(lowbits(rangeStart))
-	hbLast := uint64(highbits(rangeEnd))
-	lbLast := uint64(lowbits(rangeEnd))
+	hbLast := uint64(highbits(rangeEnd - 1))
+	lbLast := uint64(lowbits(rangeEnd - 1))
 
-	var max uint64 = maxLowBit + 1
+	var max uint64 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint64
 		if hb == hbStart {
@@ -1038,13 +1055,13 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 
 		if i >= 0 {
 			c := rb.highlowcontainer.getWritableContainerAtIndex(i)
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if c.IsEmpty() {
 				rb.highlowcontainer.removeAtIndex(i)
 			}
 		} else { // *think* the range of ones must never be empty.
 			c := roaring.NewBitmap()
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				rb.highlowcontainer.insertNewKeyValueAt(-i-1, uint32(hb), c)
 			}
@@ -1147,13 +1164,13 @@ func Flip(rb *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 	answer := NewBitmap()
 	hbStart := uint64(highbits(rangeStart))
 	lbStart := uint64(lowbits(rangeStart))
-	hbLast := uint64(highbits(rangeEnd))
-	lbLast := uint64(lowbits(rangeEnd))
+	hbLast := uint64(highbits(rangeEnd - 1))
+	lbLast := uint64(lowbits(rangeEnd - 1))
 
 	// copy the containers before the active area
 	answer.highlowcontainer.appendCopiesUntil(rb.highlowcontainer, uint32(hbStart))
 
-	var max uint64 = maxLowBit + 1
+	var max uint64 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint64
 		if hb == hbStart {
@@ -1168,14 +1185,14 @@ func Flip(rb *Bitmap, rangeStart, rangeEnd uint64) *Bitmap {
 		j := answer.highlowcontainer.getIndex(uint32(hb))
 
 		if i >= 0 {
-			c := roaring.Flip(rb.highlowcontainer.getContainerAtIndex(i), containerStart, containerLast)
+			c := roaring.Flip(rb.highlowcontainer.getContainerAtIndex(i), containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				answer.highlowcontainer.insertNewKeyValueAt(-j-1, uint32(hb), c)
 			}
 
 		} else { // *think* the range of ones must never be empty.
 			c := roaring.NewBitmap()
-			c.Flip(containerStart, containerLast)
+			c.Flip(containerStart, containerLast+1)
 			if !c.IsEmpty() {
 				answer.highlowcontainer.insertNewKeyValueAt(-j-1, uint32(hb), c)
 			}
@@ -1262,13 +1279,19 @@ func (rb *Bitmap) Validate() error {
 }
 
 // Roaring32AsRoaring64 inserts a 32-bit roaring bitmap into
-// a 64-bit roaring bitmap. No copy is made.
+// a 64-bit roaring bitmap. No copy is made: when bm32 is non-empty, the
+// result shares its storage. When bm32 is empty, the result is a new,
+// independent empty bitmap. Callers should not rely on changes to one
+// bitmap being reflected in the other.
 func Roaring32AsRoaring64(bm32 *roaring.Bitmap) *Bitmap {
 	return roaring32AsRoaring64(bm32, 0)
 }
 
 func roaring32AsRoaring64(bm32 *roaring.Bitmap, key uint32) *Bitmap {
 	rb := NewBitmap()
+	if bm32.IsEmpty() {
+		return rb
+	}
 	rb.highlowcontainer.resize(0)
 	rb.highlowcontainer.keys = append(rb.highlowcontainer.keys, key)
 	rb.highlowcontainer.containers = append(rb.highlowcontainer.containers, bm32)
