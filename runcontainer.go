@@ -2363,9 +2363,14 @@ func (rc *runContainer16) inplaceUnion(rc2 *runContainer16) container {
 	return rc.toEfficientContainer()
 }
 
-// mergeRuns returns the merged intervals of rc and rc2, which must be distinct.
-// It allocates at most once, and it may use the memory of rc.iv.
+// mergeRuns returns the merged intervals of rc and rc2, which must be distinct
+// and not empty.
+// It may use the memory of rc.iv.
 func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
+	i, present, _ := rc.search(int(rc2.iv[0].start))
+	if present && rc.iv[i].last() >= rc2.iv[len(rc2.iv)-1].last() {
+		return rc.iv // a single run of rc has all the values of rc2
+	}
 	total := len(rc.iv) + len(rc2.iv) // the most runs that the result can have
 	var buf [256]interval16
 	if total <= len(buf) {
@@ -2377,7 +2382,14 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 		return slices.Clone(merged)
 	}
 	if total > cap(rc.iv) {
-		return rc.unionInto(make([]interval16, 0, total), rc2)
+		merged := rc.unionInto(make([]interval16, 0, total), rc2)
+		if len(merged) >= total/4 {
+			return merged // the unused space may serve for the next union
+		}
+		if len(merged) <= cap(rc.iv) {
+			return append(rc.iv[:0], merged...)
+		}
+		return slices.Clone(merged)
 	}
 	// Move the runs of rc to the end of the storage and merge from the start.
 	// The merge writes at most one run per run read, so with only len(rc2.iv)

@@ -191,3 +191,24 @@ func TestRunContainerInplaceUnionStorage(t *testing.T) {
 		}
 	}
 }
+
+// A receiver that covers the argument keeps its storage.
+func TestRunContainerInplaceUnionCovered(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	b := randomRuns(r, 100, 1000, 10, 10)
+	last := int(b.iv[len(b.iv)-1].last())
+	for _, iv := range []interval16{
+		newInterval16Range(100, uint16(last)),
+		newInterval16Range(0, uint16(last+1)),
+	} {
+		rc := &runContainer16{iv: []interval16{iv}}
+		require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(b) }))
+		require.Equal(t, []interval16{iv}, rc.iv)
+		require.Equal(t, 1, cap(rc.iv))
+	}
+	// the last value of b is missing
+	rc := &runContainer16{iv: []interval16{newInterval16Range(100, uint16(last-1))}}
+	rc.iv = rc.mergeRuns(b)
+	require.Equal(t, []interval16{newInterval16Range(100, uint16(last))}, rc.iv)
+	require.Equal(t, 1, cap(rc.iv))
+}
