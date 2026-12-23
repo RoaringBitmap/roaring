@@ -852,3 +852,34 @@ func TestBitmapContainerIandRun16(t *testing.T) {
 		}
 	}
 }
+
+func TestBitmapContainerAndNotArray(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for _, n := range []int{0, 1, 127, 128, 129, 1000, arrayDefaultMaxSize} {
+		for trial := 0; trial < 20; trial++ {
+			bc := newBitmapContainer()
+			ac := newArrayContainer()
+			for i := 0; i < n; i++ {
+				ac.iadd(uint16(r.Intn(maxCapacity >> (trial % 4)))) // more or less clustered
+			}
+			for i := 0; i < arrayDefaultMaxSize+1+trial*200; i++ { // the result may be an array
+				bc.iadd(uint16(r.Intn(maxCapacity)))
+			}
+			before := bc.clone()
+
+			want := newArrayContainer()
+			for v := 0; v < maxCapacity; v++ {
+				if bc.contains(uint16(v)) && !ac.contains(uint16(v)) {
+					want.content = append(want.content, uint16(v))
+				}
+			}
+			got := bc.andNotArray(ac)
+			require.Equal(t, len(want.content), got.getCardinality())
+			if len(want.content) > arrayDefaultMaxSize {
+				got = got.(*bitmapContainer).toArrayContainer()
+			}
+			require.True(t, slices.Equal(want.content, got.(*arrayContainer).content))
+			require.True(t, before.equals(bc), "receiver modified")
+		}
+	}
+}

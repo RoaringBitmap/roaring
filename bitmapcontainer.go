@@ -1112,14 +1112,19 @@ func (bc *bitmapContainer) iandNotRun16(rc *runContainer16) container {
 
 func (bc *bitmapContainer) andNotArray(value2 *arrayContainer) container {
 	answer := bc.clone().(*bitmapContainer)
-	c := value2.getCardinality()
-	for k := 0; k < c; k++ {
-		vc := value2.content[k]
-		i := uint(vc) >> 6
-		oldv := answer.bitmap[i]
-		newv := oldv &^ (uint64(1) << (vc % 64))
-		answer.bitmap[i] = newv
-		answer.cardinality -= int((oldv ^ newv) >> (vc % 64))
+	if len(value2.content) >= 128 {
+		// counting all the bits at the end is faster than updating the
+		// cardinality for each value
+		for _, v := range value2.content {
+			answer.bitmap[v/64] &^= 1 << (v % 64)
+		}
+		answer.cardinality = int(popcntSlice(answer.bitmap))
+	} else {
+		for _, v := range value2.content {
+			word := answer.bitmap[v/64]
+			answer.cardinality -= int(word >> (v % 64) & 1)
+			answer.bitmap[v/64] = word &^ (1 << (v % 64))
+		}
 	}
 	if answer.cardinality <= arrayDefaultMaxSize {
 		return answer.toArrayContainer()
