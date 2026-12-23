@@ -853,8 +853,18 @@ func (bc *bitmapContainer) iand(a container) container {
 }
 
 func (bc *bitmapContainer) iandRun16(rc *runContainer16) container {
-	rcb := newBitmapContainerFromRun(rc)
-	return bc.iandBitmap(rcb)
+	// clear the values between the runs
+	end := 0
+	for _, iv := range rc.iv {
+		resetBitmapRange(bc.bitmap, end, int(iv.start))
+		end = int(iv.last()) + 1
+	}
+	resetBitmapRange(bc.bitmap, end, maxCapacity)
+	bc.cardinality = int(popcntSlice(bc.bitmap))
+	if bc.cardinality <= arrayDefaultMaxSize {
+		return bc.toArrayContainer()
+	}
+	return bc
 }
 
 func (bc *bitmapContainer) iandArray(ac *arrayContainer) container {
