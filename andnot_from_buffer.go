@@ -84,7 +84,7 @@ func subtractBufferFromContainer(c container, cow bool, kind contype, card int, 
 		case arrayContype:
 			src := arrayContainer{content: byteSliceAsUint16Slice(payload)}
 			if cow {
-				return dst.andNotArray(&src)
+				dst = dst.clone().(*bitmapContainer)
 			}
 			return dst.iandNotArray(&src)
 		case bitmapContype:

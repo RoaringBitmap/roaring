@@ -3,6 +3,8 @@ package roaring
 import (
 	"math"
 	"math/rand"
+	"slices"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -795,6 +797,58 @@ func TestBitmapContainerToEfficientContainerChoice(t *testing.T) {
 		require.Equal(t, card, c.getCardinality(), "iter %d", iter)
 		if rc, ok := c.(*runContainer16); ok {
 			require.Len(t, rc.iv, numRuns, "iter %d", iter)
+		}
+	}
+}
+
+func TestBitmapContainerIandRun16(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for _, runs := range []int{0, 1, 2, 3, 63, 64, 65, 66, 500, maxRunsInRunContainer} {
+		for trial := 0; trial < 50; trial++ {
+			// runs of random lengths at random positions: they may start and end
+			// anywhere in a word, and include 0 and MaxUint16
+			rc := newRunContainer16()
+			bounds := make(map[int]bool)
+			if trial%2 == 0 && runs > 0 {
+				bounds[0], bounds[maxCapacity] = true, true
+			}
+			for len(bounds) < 2*runs {
+				bounds[r.Intn(maxCapacity+1)] = true
+			}
+			sorted := make([]int, 0, len(bounds))
+			for v := range bounds {
+				sorted = append(sorted, v)
+			}
+			sort.Ints(sorted)
+			for i := 0; i < len(sorted); i += 2 {
+				rc.iv = append(rc.iv, newInterval16Range(uint16(sorted[i]), uint16(sorted[i+1]-1)))
+			}
+
+			bc := newBitmapContainer()
+			sparse := trial%3 == 0 // the result may then be an array container
+			for i := range bc.bitmap {
+				bc.bitmap[i] = r.Uint64()
+				if sparse {
+					bc.bitmap[i] &= r.Uint64() & r.Uint64()
+				}
+			}
+			bc.computeCardinality()
+
+			want := newArrayContainer()
+			for _, iv := range rc.iv {
+				for v := int(iv.start); v <= int(iv.last()); v++ {
+					if bc.contains(uint16(v)) {
+						want.content = append(want.content, uint16(v))
+					}
+				}
+			}
+			got := bc.iandRun16(rc)
+			require.Equal(t, len(want.content), got.getCardinality())
+			if len(want.content) > arrayDefaultMaxSize {
+				require.IsType(t, bc, got)
+				got = got.(*bitmapContainer).toArrayContainer()
+			}
+			require.True(t, slices.Equal(want.content, got.(*arrayContainer).content))
 		}
 	}
 }
