@@ -16,6 +16,9 @@ func init() {
 	internal.AndNotSerialized = func(rb any, buf []byte) {
 		withValidatedBuffer(rb, buf, (*roaringArray).andNotFromValidatedBuffer)
 	}
+	internal.XorSerialized = func(rb any, buf []byte) {
+		withValidatedBuffer(rb, buf, (*roaringArray).xorFromValidatedBuffer)
+	}
 }
 
 func withValidatedBuffer(rb any, buf []byte, op func(ra *roaringArray, buf []byte, hdr parsedBufferHeader)) {

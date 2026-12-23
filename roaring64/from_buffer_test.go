@@ -23,6 +23,7 @@ var fromBufferOps = []fromBufferOp{
 	{"Or", (*Bitmap).OrFromBuffer, Or, (*Bitmap).Or},
 	{"And", (*Bitmap).AndFromBuffer, And, (*Bitmap).And},
 	{"AndNot", (*Bitmap).AndNotFromBuffer, AndNot, (*Bitmap).AndNot},
+	{"Xor", (*Bitmap).XorFromBuffer, Xor, (*Bitmap).Xor},
 }
 
 // checkFromBufferOp applies op to dst and buf, and compares with ReadFrom,

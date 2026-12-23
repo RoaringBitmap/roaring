@@ -19,4 +19,7 @@ var (
 
 	// AndNotSerialized is like OrSerialized, for the difference.
 	AndNotSerialized func(rb any, buf []byte)
+
+	// XorSerialized is like OrSerialized, for the symmetric difference.
+	XorSerialized func(rb any, buf []byte)
 )

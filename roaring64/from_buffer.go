@@ -230,3 +230,43 @@ func (ra *roaringArray64) moveContainers(dst, begin, end int) {
 	copy(ra.containers[dst:], ra.containers[begin:end])
 	copy(ra.needCopyOnWrite[dst:], ra.needCopyOnWrite[begin:end])
 }
+
+// XorFromBuffer computes the symmetric difference of rb and the serialized bitmap
+// in buf, in the format of WriteTo, storing the result in rb and returning the
+// exact number of bytes consumed from buf. It does not create a temporary bitmap.
+//
+// Like OrFromBuffer, it validates its input in full before it modifies rb, and it
+// retains no references to buf: see OrFromBuffer for details.
+func (rb *Bitmap) XorFromBuffer(buf []byte) (int64, error) {
+	buckets, consumed, err := validateSerialized(buf)
+	if err != nil {
+		return 0, err
+	}
+	rb.highlowcontainer.xorFromBuckets(buf, buckets)
+	return int64(consumed), nil
+}
+
+func (ra *roaringArray64) xorFromBuckets(buf []byte, buckets []serializedBucket) {
+	pos := 0
+	for i, b := range buckets {
+		if pos < len(ra.keys) && ra.keys[pos] < b.key {
+			pos = ra.advanceUntil(b.key, pos)
+		}
+		if pos == len(ra.keys) {
+			ra.appendBuckets(buf, buckets[i:])
+			return
+		}
+		if ra.keys[pos] != b.key {
+			ra.mergeBuckets(buf, buckets[i:], pos, pos, internal.XorSerialized)
+			return
+		}
+		c := ra.getWritableContainerAtIndex(pos)
+		internal.XorSerialized(c, buf[b.pos:])
+		if c.IsEmpty() {
+			// drop the container at pos
+			ra.mergeBuckets(buf, buckets[i+1:], pos, pos+1, internal.XorSerialized)
+			return
+		}
+		pos++
+	}
+}
