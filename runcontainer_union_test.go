@@ -212,3 +212,36 @@ func TestRunContainerInplaceUnionCovered(t *testing.T) {
 	require.Equal(t, []interval16{newInterval16Range(100, uint16(last))}, rc.iv)
 	require.Equal(t, 1, cap(rc.iv))
 }
+
+// The first run of the argument may cover runs of the receiver, or come after
+// some of them: those runs are not moved when merging in place.
+func TestRunContainerInplaceUnionFirstRun(t *testing.T) {
+	r := rand.New(rand.NewSource(6))
+	a := randomRuns(r, 100, 1000, 10, 10)
+	alen := len(a.iv)
+	last := int(a.iv[alen-1].last())
+	mid := a.iv[alen/2]
+	tail := randomRuns(r, last+100, 40, 10, 10).iv
+	for _, first := range []interval16{
+		newInterval16Range(0, uint16(last+10)),               // covers all of a
+		newInterval16Range(100, uint16(last)),                // exactly
+		newInterval16Range(0, mid.last()),                    // covers the first half
+		newInterval16Range(0, mid.last()-1),                  // ends within or before a run
+		newInterval16Range(mid.start, uint16(last+10)),       // covers the second half
+		newInterval16Range(mid.last(), uint16(last+10)),      // starts at the end of a run
+		newInterval16Range(mid.last()+1, uint16(last+10)),    // starts next to a run
+		newInterval16Range(uint16(last+1), uint16(last+10)),  // next to the last run
+		newInterval16Range(uint16(last+10), uint16(last+20)), // after all of a
+	} {
+		b := &runContainer16{iv: append([]interval16{first}, tail...)}
+		want := unionValues(containerValues(a), containerValues(b))
+		storage := make([]interval16, alen, alen+len(b.iv))
+		var rc runContainer16
+		require.Zero(t, testing.AllocsPerRun(1, func() {
+			rc.iv = storage[:copy(storage, a.iv)]
+			rc.iv = rc.mergeRuns(b)
+		}))
+		require.Equal(t, want, containerValues(&rc), "first run %v", first)
+		require.NoError(t, rc.validate())
+	}
+}

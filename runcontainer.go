@@ -2391,13 +2391,21 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 		}
 		return slices.Clone(merged)
 	}
-	// Move the runs of rc to the end of the storage and merge from the start.
-	// The merge writes at most one run per run read, so with only len(rc2.iv)
-	// runs coming from elsewhere, it cannot overwrite a run not yet read.
+	// The runs of rc before the first run of rc2 stay in place, and those that
+	// this first run covers are dropped. Move the others to the end of the
+	// storage and merge from the start. The merge writes at most one run per run
+	// read, so with only len(rc2.iv) runs coming from elsewhere, it cannot
+	// overwrite a run not yet read.
+	first := rc2.iv[0]
+	kept := rc.indexOfIntervalAtOrAfter(int(first.start)-1, 0)
+	next := kept
+	if kept < len(rc.iv) && rc.iv[kept].start >= first.start {
+		next = rc.indexOfIntervalAtOrAfter(int(first.last())+1, kept)
+	}
 	storage := rc.iv[:total]
-	moved := runContainer16{iv: storage[len(rc2.iv):]}
-	copy(moved.iv, rc.iv)
-	return moved.unionInto(storage[:0], rc2)
+	moved := runContainer16{iv: storage[len(rc2.iv)+next:]}
+	copy(moved.iv, rc.iv[next:])
+	return moved.unionInto(storage[:kept], rc2)
 }
 
 // addInterval adds the values of iv in place, merging the runs it touches.
