@@ -1,6 +1,9 @@
 package roaring
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 // Every in-place set operation must leave its argument untouched, and the
 // two bitmaps must not share storage afterwards.
@@ -82,5 +85,52 @@ func TestInPlaceOpsPreserveArgument(t *testing.T) {
 				t.Fatalf("%s/%s: wrong result for a bitmap applied to itself", op.name, left.name)
 			}
 		}
+	}
+}
+
+// The container of the argument may also belong to its copy-on-write clones, or
+// to the buffer of the caller after FromBuffer: Xor must not write to it.
+func TestXorPreservesSharedArgument(t *testing.T) {
+	even := New()
+	for i := uint32(0); i < 65536; i += 2 {
+		even.Add(i)
+	}
+	run := New()
+	run.AddRange(100, 60000)
+	serialized, err := even.ToBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, receiver := range map[string]*Bitmap{"array": BitmapOf(1, 3, 5), "run": run} {
+		t.Run(name, func(t *testing.T) {
+			want := Xor(receiver, even)
+
+			original := even.Clone()
+			original.SetCopyOnWrite(true)
+			got := receiver.Clone()
+			got.Xor(original.Clone())
+			if !got.Equals(want) {
+				t.Fatal("wrong result with a clone as argument")
+			}
+			if !original.Equals(even) {
+				t.Fatal("Xor modified the bitmap that its argument was cloned from")
+			}
+
+			buf := bytes.Clone(serialized)
+			arg := New()
+			if _, err := arg.FromBuffer(buf); err != nil {
+				t.Fatal(err)
+			}
+			got = receiver.Clone()
+			got.Xor(arg)
+			got.Flip(0, 1000)
+			got.Flip(0, 1000)
+			if !got.Equals(want) {
+				t.Fatal("wrong result with FromBuffer")
+			}
+			if !bytes.Equal(buf, serialized) {
+				t.Fatal("Xor modified the buffer behind its argument")
+			}
+		})
 	}
 }

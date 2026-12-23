@@ -655,7 +655,8 @@ func (ac *arrayContainer) ixorArray(value2 *arrayContainer) container {
 }
 
 func (ac *arrayContainer) ixorBitmap(value2 *bitmapContainer) container {
-	return value2.xorArray(ac)
+	// value2 must not be modified: the bitmap that owns it is an argument of Xor
+	return ac.toBitmapContainer().ixorBitmap(value2)
 }
 
 func (ac *arrayContainer) ixorRun16(value2 *runContainer16) container {
