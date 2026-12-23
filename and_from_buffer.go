@@ -15,7 +15,12 @@ func (ra *roaringArray) andFromBuffer(buf []byte) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	ra.andFromValidatedBuffer(buf, hdr)
+	return int64(hdr.consumed), nil
+}
 
+// andFromValidatedBuffer is andFromBuffer for a buffer that was validated.
+func (ra *roaringArray) andFromValidatedBuffer(buf []byte, hdr parsedBufferHeader) {
 	length1 := len(ra.keys)
 	pos1 := 0
 	dst := 0
@@ -41,7 +46,6 @@ func (ra *roaringArray) andFromBuffer(buf []byte) (int64, error) {
 		pos1++
 	}
 	ra.resize(dst)
-	return int64(hdr.consumed), nil
 }
 
 // intersectContainerWithBuffer returns the intersection of c with a serialized

@@ -10,6 +10,9 @@ func init() {
 	internal.OrSerialized = func(rb any, buf []byte) {
 		withValidatedBuffer(rb, buf, (*roaringArray).orFromValidatedBuffer)
 	}
+	internal.AndSerialized = func(rb any, buf []byte) {
+		withValidatedBuffer(rb, buf, (*roaringArray).andFromValidatedBuffer)
+	}
 }
 
 func withValidatedBuffer(rb any, buf []byte, op func(ra *roaringArray, buf []byte, hdr parsedBufferHeader)) {
