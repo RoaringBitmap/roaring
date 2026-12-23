@@ -561,3 +561,290 @@ func TestOrFromBuffer_RandomizedParity(t *testing.T) {
 		}
 	}
 }
+
+// buildSerialized assembles a buffer from raw container payloads, so that tests
+// can produce content that no Bitmap would write.
+type rawContainer struct {
+	key     uint16
+	card    int
+	isRun   bool
+	payload []uint16
+}
+
+func buildSerialized(containers ...rawContainer) []byte {
+	hasRun := false
+	for _, c := range containers {
+		hasRun = hasRun || c.isRun
+	}
+	n := len(containers)
+	var out []byte
+	if hasRun {
+		out = binary.LittleEndian.AppendUint32(out, uint32(serialCookie)|uint32(n-1)<<16)
+		flags := make([]byte, (n+7)/8)
+		for i, c := range containers {
+			if c.isRun {
+				flags[i/8] |= 1 << (i % 8)
+			}
+		}
+		out = append(out, flags...)
+	} else {
+		out = binary.LittleEndian.AppendUint32(out, serialCookieNoRunContainer)
+		out = binary.LittleEndian.AppendUint32(out, uint32(n))
+	}
+	for _, c := range containers {
+		out = binary.LittleEndian.AppendUint16(out, c.key)
+		out = binary.LittleEndian.AppendUint16(out, uint16(c.card-1))
+	}
+	if !hasRun || n >= noOffsetThreshold {
+		out = append(out, make([]byte, 4*n)...) // offsets are not used
+	}
+	for _, c := range containers {
+		if c.isRun {
+			out = binary.LittleEndian.AppendUint16(out, uint16(len(c.payload)/2))
+		}
+		for _, v := range c.payload {
+			out = binary.LittleEndian.AppendUint16(out, v)
+		}
+	}
+	return out
+}
+
+// checkOrFromBufferAgainstReference checks that OrFromBuffer accepts buf if and
+// only if FromBuffer followed by Validate does, that the result is then the
+// union, and that dst is otherwise unchanged. It returns the error of
+// OrFromBuffer.
+func checkOrFromBufferAgainstReference(t *testing.T, dst *Bitmap, buf []byte) error {
+	t.Helper()
+
+	var ref Bitmap
+	wantN, refErr := ref.FromBuffer(buf)
+	if refErr == nil {
+		refErr = ref.Validate()
+	}
+
+	got := dst.Clone()
+	n, err := got.OrFromBuffer(buf)
+	if (err == nil) != (refErr == nil) {
+		t.Fatalf("OrFromBuffer returned %v, but FromBuffer and Validate returned %v", err, refErr)
+	}
+	want := dst
+	if err == nil {
+		want = Or(dst, &ref)
+	} else {
+		wantN = 0
+	}
+	if n != wantN {
+		t.Fatalf("consumed %d bytes, want %d", n, wantN)
+	}
+	if vErr := got.Validate(); vErr != nil {
+		t.Fatalf("invalid result: %v (OrFromBuffer returned %v)", vErr, err)
+	}
+	if !got.Equals(want) {
+		t.Fatalf("wrong result (OrFromBuffer returned %v)", err)
+	}
+	return err
+}
+
+func orFromBufferReceivers() []*Bitmap {
+	receivers := []*Bitmap{New(), BitmapOf(1 << 20)}
+	for _, kind := range []contype{arrayContype, bitmapContype, run16Contype} {
+		receivers = append(receivers, makeContainerBitmap(kind, 0, 0), makeContainerBitmap(kind, 1, 0))
+	}
+	return append(receivers, makeContainerBitmap(run16Contype, 0, 3))
+}
+
+func TestOrFromBuffer_InvalidContent(t *testing.T) {
+	bitset := make([]uint16, maxCapacity/16)
+	for i := range bitset {
+		bitset[i] = 0x5555
+	}
+	valid := rawContainer{key: 0, card: 3, payload: []uint16{4, 6, 8}}
+
+	cases := []struct {
+		name string
+		buf  []byte
+		want error // nil if any error will do
+	}{
+		{"array_unsorted", buildSerialized(rawContainer{card: 3, payload: []uint16{9, 5, 7}}), ErrArrayIncorrectSort},
+		{"array_duplicate", buildSerialized(rawContainer{card: 2, payload: []uint16{5, 5}}), ErrArrayIncorrectSort},
+		{"array_second_container", buildSerialized(valid, rawContainer{key: 1, card: 2, payload: []uint16{2, 1}}), ErrArrayIncorrectSort},
+		{"bitset_card_too_large", buildSerialized(rawContainer{card: 32769, payload: bitset}), nil},
+		{"bitset_card_too_small", buildSerialized(rawContainer{card: 32767, payload: bitset}), nil},
+		{"run_out_of_range", buildSerialized(rawContainer{card: 2, isRun: true, payload: []uint16{65535, 1}}), ErrRunIntervalOutOfRange},
+		{"run_unsorted", buildSerialized(rawContainer{card: 2, isRun: true, payload: []uint16{9, 0, 5, 0}}), ErrRunNonSorted},
+		{"run_equal", buildSerialized(rawContainer{card: 2, isRun: true, payload: []uint16{9, 1, 9, 1}}), ErrRunIntervalEqual},
+		{"run_overlap", buildSerialized(rawContainer{card: 9, isRun: true, payload: []uint16{1, 5, 4, 9}}), ErrRunIntervalOverlap},
+		{"run_contiguous", buildSerialized(rawContainer{card: 9, isRun: true, payload: []uint16{1, 5, 7, 9}}), ErrRunIntervalOverlap},
+		{"run_after_valid", buildSerialized(valid, rawContainer{key: 1, card: 2, isRun: true, payload: []uint16{9, 0, 5, 0}}), ErrRunNonSorted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, dst := range orFromBufferReceivers() {
+				err := checkOrFromBufferAgainstReference(t, dst, tc.buf)
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if tc.want != nil && err != tc.want {
+					t.Fatalf("got error %v, want %v", err, tc.want)
+				}
+			}
+		})
+	}
+
+	// the same buffers, once valid
+	for _, buf := range [][]byte{
+		buildSerialized(valid),
+		buildSerialized(rawContainer{card: 32768, payload: bitset}),
+		buildSerialized(rawContainer{card: 2, isRun: true, payload: []uint16{0, 0, 2, 0, 65535, 0}}),
+		buildSerialized(rawContainer{card: 65536, isRun: true, payload: []uint16{0, 65535}}),
+	} {
+		for _, dst := range orFromBufferReceivers() {
+			if err := checkOrFromBufferAgainstReference(t, dst, buf); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// A single bad pair must be found at every position, for every length.
+func TestOrFromBuffer_ArrayOrderEveryPosition(t *testing.T) {
+	encode := func(vals []uint16) []byte {
+		var out []byte
+		for _, v := range vals {
+			out = binary.LittleEndian.AppendUint16(out, v)
+		}
+		return out
+	}
+	for n := 1; n <= 70; n++ {
+		// straddle 1<<15, where the sign bit of the 16-bit lanes changes
+		for _, base := range []int{0, 1<<15 - n/2, 1<<16 - n} {
+			vals := make([]uint16, n)
+			for i := range vals {
+				vals[i] = uint16(base + i)
+			}
+			if !strictlyIncreasingUint16LE(encode(vals)) {
+				t.Fatalf("n=%d base=%d: sorted values rejected", n, base)
+			}
+			for i := 1; i < n; i++ {
+				saved := vals[i]
+				vals[i] = vals[i-1]
+				if strictlyIncreasingUint16LE(encode(vals)) {
+					t.Fatalf("n=%d base=%d: duplicate at %d accepted", n, base, i)
+				}
+				vals[i-1] = saved // vals[i] holds the original vals[i-1]
+				if strictlyIncreasingUint16LE(encode(vals)) {
+					t.Fatalf("n=%d base=%d: inversion at %d accepted", n, base, i)
+				}
+				vals[i], vals[i-1] = saved, saved-1
+			}
+		}
+	}
+
+	// every pair of values around the boundaries, in every lane
+	edges := []uint16{0, 1, 2, 0x7FFE, 0x7FFF, 0x8000, 0x8001, 0xFFFE, 0xFFFF}
+	for _, a := range edges {
+		for _, b := range edges {
+			for n := 2; n <= 20; n++ {
+				for i := 0; i+1 < n; i++ {
+					vals := make([]uint16, n)
+					for j := range vals {
+						vals[j] = uint16(j)
+					}
+					vals[i], vals[i+1] = a, b
+					want := true
+					for j := 1; j < n; j++ {
+						want = want && vals[j-1] < vals[j]
+					}
+					if got := strictlyIncreasingUint16LE(encode(vals)); got != want {
+						t.Fatalf("%v: got %v, want %v", vals, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Compare the run check with the validation of run containers on all sequences
+// of up to three runs with starts and lengths around the boundaries.
+func TestOrFromBuffer_RunCheckMatchesValidate(t *testing.T) {
+	edges := []uint16{0, 1, 2, 3, 0x7FFF, 0x8000, 0xFFFD, 0xFFFE, 0xFFFF}
+	var check func(iv []interval16, payload []byte)
+	valid, invalid := 0, 0
+	check = func(iv []interval16, payload []byte) {
+		if len(iv) > 0 {
+			rc := runContainer16{iv: iv}
+			want := rc.validate()
+			if got := validRunsLE(payload); got != (want == nil) {
+				t.Fatalf("%v: got %v, but validate returned %v", iv, got, want)
+			}
+			if want == nil {
+				valid++
+			} else {
+				invalid++
+			}
+		}
+		if len(iv) == 3 {
+			return
+		}
+		for _, start := range edges {
+			for _, length := range edges {
+				next := binary.LittleEndian.AppendUint16(payload[:len(payload):len(payload)], start)
+				next = binary.LittleEndian.AppendUint16(next, length)
+				check(append(iv[:len(iv):len(iv)], interval16{start, length}), next)
+			}
+		}
+	}
+	check(nil, nil)
+	if valid == 0 || invalid == 0 {
+		t.Fatalf("expected both outcomes, got %d valid and %d invalid", valid, invalid)
+	}
+}
+
+// Corrupt valid buffers at random and compare with FromBuffer and Validate.
+func TestOrFromBuffer_RandomCorruption(t *testing.T) {
+	rng := rand.New(rand.NewSource(632))
+	var sources [][]byte
+	for _, kind := range []contype{arrayContype, bitmapContype, run16Contype} {
+		for variant := 0; variant < 4; variant++ {
+			sources = append(sources, mustToBytes(t, makeContainerBitmap(kind, 0, variant)))
+		}
+	}
+	mixed := Or(makeContainerBitmap(arrayContype, 0, 0), makeContainerBitmap(bitmapContype, 1, 0))
+	mixed.Or(makeContainerBitmap(run16Contype, 2, 1))
+	mixed.Or(BitmapOf(3<<16, 4<<16+1, 4<<16+2))
+	mixed.RunOptimize()
+	sources = append(sources, mustToBytes(t, mixed))
+
+	receivers := orFromBufferReceivers()
+	accepted, rejected := 0, 0
+	for i := 0; i < 5000; i++ {
+		buf := bytes.Clone(sources[rng.Intn(len(sources))])
+		for flips := 1 + rng.Intn(3); flips > 0; flips-- {
+			buf[rng.Intn(len(buf))] ^= byte(1 << rng.Intn(8))
+		}
+		if checkOrFromBufferAgainstReference(t, receivers[rng.Intn(len(receivers))], buf) == nil {
+			accepted++
+		} else {
+			rejected++
+		}
+	}
+	if accepted == 0 || rejected == 0 {
+		t.Fatalf("expected both outcomes, got %d accepted and %d rejected", accepted, rejected)
+	}
+}
+
+func FuzzOrFromBuffer(f *testing.F) {
+	for _, kind := range []contype{arrayContype, bitmapContype, run16Contype} {
+		b, err := makeContainerBitmap(kind, 0, 0).ToBytes()
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b, uint8(0))
+	}
+	f.Add(buildSerialized(rawContainer{card: 3, payload: []uint16{9, 5, 7}}), uint8(4))
+	f.Add(buildSerialized(rawContainer{card: 9, isRun: true, payload: []uint16{1, 5, 7, 9}}), uint8(2))
+	receivers := orFromBufferReceivers()
+	f.Fuzz(func(t *testing.T, buf []byte, which uint8) {
+		_ = checkOrFromBufferAgainstReference(t, receivers[int(which)%len(receivers)], buf)
+	})
+}

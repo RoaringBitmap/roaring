@@ -16,8 +16,111 @@ type parsedBufferHeader struct {
 	consumed    int
 }
 
-// parseAndValidateBuffer validates the portable Roaring32 framing, container
-// keys, and exact payload bounds before any mutation of the receiver.
+// strictlyIncreasingUint16LE reports whether payload, a sequence of
+// little-endian uint16 values, is strictly increasing. The length of payload
+// must be even.
+//
+// It compares four pairs of neighbours at a time: x holds four consecutive
+// values and y the four values that follow each of them.
+func strictlyIncreasingUint16LE(payload []byte) bool {
+	const high = 0x8000800080008000
+
+	if len(payload) < 10 {
+		for i := 2; i+2 <= len(payload); i += 2 {
+			if binary.LittleEndian.Uint16(payload[i-2:]) >= binary.LittleEndian.Uint16(payload[i:]) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// The top bit of each 16-bit lane of bad is set if x >= y in that lane:
+	// either only x has its top bit set, or the top bits agree and subtracting
+	// the low 15 bits of y from those of x does not borrow.
+	var bad uint64
+	b := payload
+	for len(b) >= 18 {
+		x0 := binary.LittleEndian.Uint64(b)
+		y0 := binary.LittleEndian.Uint64(b[2:])
+		x1 := binary.LittleEndian.Uint64(b[8:])
+		y1 := binary.LittleEndian.Uint64(b[10:])
+		bad |= (x0 &^ y0) | (^(x0 ^ y0) & ((x0 | high) - (y0 &^ high)))
+		bad |= (x1 &^ y1) | (^(x1 ^ y1) & ((x1 | high) - (y1 &^ high)))
+		b = b[16:]
+	}
+	// At most 8 pairs are left. These two blocks may overlap pairs that were
+	// already compared, which is harmless.
+	if len(b) >= 10 {
+		x := binary.LittleEndian.Uint64(b)
+		y := binary.LittleEndian.Uint64(b[2:])
+		bad |= (x &^ y) | (^(x ^ y) & ((x | high) - (y &^ high)))
+	}
+	b = payload[len(payload)-10:]
+	x := binary.LittleEndian.Uint64(b)
+	y := binary.LittleEndian.Uint64(b[2:])
+	bad |= (x &^ y) | (^(x ^ y) & ((x | high) - (y &^ high)))
+	return bad&high == 0
+}
+
+// validRunsLE reports whether payload, a sequence of little-endian
+// (start, length) pairs, holds sorted runs that end within the container and
+// are separated by at least one missing value. The length of payload must be a
+// multiple of 4.
+func validRunsLE(payload []byte) bool {
+	// minStart is the smallest valid start for the next run. A run that ends
+	// past the end of the container leaves minStart out of reach of any start,
+	// so it is enough to check the end of the last run.
+	//
+	// bad becomes negative as soon as one check fails.
+	var bad, minStart int64
+	for ; len(payload) >= 8; payload = payload[8:] {
+		v := binary.LittleEndian.Uint64(payload)
+		start0 := int64(v & 0xFFFF)
+		start1 := int64(v >> 32 & 0xFFFF)
+		minStart1 := start0 + int64(v>>16&0xFFFF) + 2
+		bad |= (start0 - minStart) | (start1 - minStart1)
+		minStart = start1 + int64(v>>48) + 2
+	}
+	if len(payload) >= 4 {
+		v := binary.LittleEndian.Uint32(payload)
+		start := int64(v & 0xFFFF)
+		bad |= start - minStart
+		minStart = start + int64(v>>16) + 2
+	}
+	return bad|(MaxUint16+2-minStart) >= 0
+}
+
+// validateArrayPayload returns the error that Validate would return for an
+// array container with this content.
+func validateArrayPayload(payload []byte) error {
+	if strictlyIncreasingUint16LE(payload) {
+		return nil
+	}
+	return ErrArrayIncorrectSort
+}
+
+// validateRunPayload returns the error that Validate would return for a run
+// container with this content.
+func validateRunPayload(payload []byte) error {
+	if validRunsLE(payload) {
+		return nil
+	}
+	// slow path: find out which check failed
+	rc := runContainer16{iv: byteSliceAsInterval16Slice(payload)}
+	return rc.validate()
+}
+
+// validateBitmapPayload returns the error that Validate would return for a
+// bitmap container with this content.
+func validateBitmapPayload(card int, payload []byte) error {
+	bc := bitmapContainer{cardinality: card, bitmap: byteSliceAsUint64Slice(payload)}
+	return bc.validate()
+}
+
+// parseAndValidateBuffer validates the portable Roaring32 framing, the container
+// keys, the payload bounds and the content of each container, before any mutation
+// of the receiver. It accepts the buffers for which FromBuffer followed by
+// Validate succeeds, and no others.
 func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
 	if len(buf) < 4 {
 		return parsedBufferHeader{}, fmt.Errorf("error in roaringArray.orFromBuffer: truncated header (%d bytes)", len(buf))
@@ -92,16 +195,25 @@ func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
 			if need > len(buf)-pos {
 				return parsedBufferHeader{}, fmt.Errorf("malformed bitmap: truncated run container content")
 			}
+			if err := validateRunPayload(buf[pos : pos+need]); err != nil {
+				return parsedBufferHeader{}, err
+			}
 			pos += need
 		} else if card <= arrayDefaultMaxSize {
 			need := card * 2
 			if need > len(buf)-pos {
 				return parsedBufferHeader{}, fmt.Errorf("malformed bitmap: truncated array container content")
 			}
+			if err := validateArrayPayload(buf[pos : pos+need]); err != nil {
+				return parsedBufferHeader{}, err
+			}
 			pos += need
 		} else {
 			if bitmapContainerBytes > len(buf)-pos {
 				return parsedBufferHeader{}, fmt.Errorf("malformed bitmap: truncated bitmap container content")
+			}
+			if err := validateBitmapPayload(card, buf[pos:pos+bitmapContainerBytes]); err != nil {
+				return parsedBufferHeader{}, err
 			}
 			pos += bitmapContainerBytes
 		}

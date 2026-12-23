@@ -108,6 +108,27 @@ func runOrBenchSuite(b *testing.B, serialized [][]byte) {
 		_ = sink
 	})
 
+	b.Run("impl=FromBuffer+Validate+Or", func(b *testing.B) {
+		b.ReportAllocs()
+		var sink uint64
+		for i := 0; i < b.N; i++ {
+			acc := New()
+			var tmp Bitmap
+			for _, raw := range serialized {
+				if _, err := tmp.FromBuffer(raw); err != nil {
+					b.Fatal(err)
+				}
+				if err := tmp.Validate(); err != nil {
+					b.Fatal(err)
+				}
+				acc.Or(&tmp)
+			}
+			acc.CloneCopyOnWriteContainers()
+			sink = acc.GetCardinality()
+		}
+		_ = sink
+	})
+
 	b.Run("impl=OrFromBuffer", func(b *testing.B) {
 		b.ReportAllocs()
 		var sink uint64
@@ -134,4 +155,21 @@ func BenchmarkOrFromBuffer_Sparse50M(b *testing.B) {
 
 func BenchmarkOrFromBuffer_MixedContainers(b *testing.B) {
 	runOrBenchSuite(b, makeMixedContainersSerialized(500))
+}
+
+// Large arrays, where checking the order of the values matters the most.
+func BenchmarkOrFromBuffer_LargeArrays(b *testing.B) {
+	rng := rand.New(rand.NewSource(4004))
+	out := make([][]byte, 50)
+	for i := range out {
+		rb := New()
+		for k := 0; k < 100_000; k++ {
+			rb.Add(uint32(rng.Intn(50 * maxCapacity)))
+		}
+		var err error
+		if out[i], err = rb.ToBytes(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	runOrBenchSuite(b, out)
 }

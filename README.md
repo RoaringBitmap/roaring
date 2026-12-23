@@ -233,6 +233,17 @@ consider the following sample of code:
 	}
 ```
 
+If you only want to add the content of a serialized bitmap to an existing bitmap,
+``OrFromBuffer`` does so without creating a temporary bitmap. It validates the
+input before it modifies the bitmap, so you need not call ``Validate``, even if the
+source is untrusted. If it returns an error, the bitmap is unchanged:
+
+```go
+	if _, err := rb.OrFromBuffer(serialized); err != nil {
+		fmt.Println("Invalid input") // return or panic
+	}
+```
+
 Given N integers in [0,x), then the serialized size in bytes of
 a Roaring bitmap should never exceed this bound:
 

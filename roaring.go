@@ -405,11 +405,13 @@ func (rb *Bitmap) FromBuffer(buf []byte) (p int64, err error) {
 // Unlike FromBuffer and FromUnsafeBytes, OrFromBuffer retains no references to
 // buf, so the caller may immediately reuse or mutate buf after it returns.
 //
-// The serialized framing, container keys, and payload bounds are validated
-// before rb is modified. If buf has invalid framing or is truncated,
-// OrFromBuffer returns (0, err) and leaves rb unchanged. Like FromBuffer and
-// ReadFrom, OrFromBuffer expects valid container payloads; for untrusted
-// inputs, validate the result with Validate (or use MustReadFrom).
+// Unlike FromBuffer and ReadFrom, OrFromBuffer validates its input in full,
+// including the content of the containers, before it modifies rb: it accepts
+// the inputs for which FromBuffer followed by Validate succeeds, and no others.
+// If buf is truncated or invalid, OrFromBuffer returns (0, err) and leaves rb
+// unchanged. It is therefore safe to use with untrusted inputs, and there is no
+// need to call Validate afterwards, provided that rb was valid to begin with and
+// that buf is not modified during the call.
 func (rb *Bitmap) OrFromBuffer(buf []byte) (int64, error) {
 	return rb.highlowcontainer.orFromBuffer(buf)
 }
