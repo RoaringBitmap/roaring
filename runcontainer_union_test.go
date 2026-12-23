@@ -159,3 +159,35 @@ func BenchmarkArrayContainerIorRun16(b *testing.B) {
 		})
 	}
 }
+
+// The merge happens in the storage of the receiver when there is room for all
+// of the runs, and otherwise allocates a single time.
+func TestRunContainerInplaceUnionStorage(t *testing.T) {
+	r := rand.New(rand.NewSource(4))
+	for trial := 0; trial < 300; trial++ {
+		maxLen, maxGap := 1+r.Intn(60), 1+r.Intn(60)
+		b := randomRuns(r, r.Intn(1<<15), runInsertMaxRuns+1+r.Intn(900), maxLen, maxGap)
+		a := randomRuns(r, r.Intn(1<<15), 1+r.Intn(900), maxLen, maxGap)
+		av, bv := containerValues(a), containerValues(b)
+		want := unionValues(av, bv)
+		total := len(a.iv) + len(b.iv)
+		for _, capacity := range []int{len(a.iv), total - 1, total, total + 100} {
+			capacity = max(capacity, len(a.iv))
+			storage := make([]interval16, len(a.iv), capacity)
+			copy(storage, a.iv)
+			allocs := testing.AllocsPerRun(1, func() {
+				rc := runContainer16{iv: storage[:copy(storage, a.iv)]}
+				rc.iv = rc.mergeRuns(b)
+			})
+			require.LessOrEqual(t, allocs, 1.0)
+			if capacity >= total {
+				require.Zero(t, allocs)
+			}
+			rc := &runContainer16{iv: storage[:copy(storage, a.iv)]}
+			got := rc.inplaceUnion(b)
+			require.Equal(t, want, containerValues(got))
+			require.NoError(t, got.validate())
+			require.Equal(t, bv, containerValues(b), "operand modified")
+		}
+	}
+}

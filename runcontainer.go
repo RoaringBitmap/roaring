@@ -2357,16 +2357,35 @@ func (rc *runContainer16) inplaceUnion(rc2 *runContainer16) container {
 		for _, p := range rc2.iv {
 			rc.addInterval(p)
 		}
-	} else {
-		var buf [256]interval16
-		merged := rc.unionInto(buf[:0], rc2)
-		if len(merged) <= cap(rc.iv) {
-			rc.iv = append(rc.iv[:0], merged...)
-		} else {
-			rc.iv = slices.Clone(merged)
-		}
+	} else if rc != rc2 {
+		rc.iv = rc.mergeRuns(rc2)
 	}
 	return rc.toEfficientContainer()
+}
+
+// mergeRuns returns the merged intervals of rc and rc2, which must be distinct.
+// It allocates at most once, and it may use the memory of rc.iv.
+func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
+	total := len(rc.iv) + len(rc2.iv) // the most runs that the result can have
+	var buf [256]interval16
+	if total <= len(buf) {
+		// the result often has fewer runs: merge first, then allocate if needed
+		merged := rc.unionInto(buf[:0], rc2)
+		if len(merged) <= cap(rc.iv) {
+			return append(rc.iv[:0], merged...)
+		}
+		return slices.Clone(merged)
+	}
+	if total > cap(rc.iv) {
+		return rc.unionInto(make([]interval16, 0, total), rc2)
+	}
+	// Move the runs of rc to the end of the storage and merge from the start.
+	// The merge writes at most one run per run read, so with only len(rc2.iv)
+	// runs coming from elsewhere, it cannot overwrite a run not yet read.
+	storage := rc.iv[:total]
+	moved := runContainer16{iv: storage[len(rc2.iv):]}
+	copy(moved.iv, rc.iv)
+	return moved.unionInto(storage[:0], rc2)
 }
 
 // addInterval adds the values of iv in place, merging the runs it touches.
