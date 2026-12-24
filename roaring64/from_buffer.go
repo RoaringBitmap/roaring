@@ -178,7 +178,7 @@ func (ra *roaringArray64) andFromBuckets(buf []byte, buckets []serializedBucket)
 		if ra.keys[pos] != b.key {
 			continue
 		}
-		c := ra.getWritableContainerAtIndex(pos)
+		c := ra.getContainerToMerge(pos)
 		internal.AndSerialized(c, buf[b.pos:])
 		if !c.IsEmpty() {
 			ra.replaceKeyAndContainerAtIndex(dst, b.key, c, false)
