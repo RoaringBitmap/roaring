@@ -887,17 +887,14 @@ func (ac *arrayContainer) inotClose(firstOfRange, lastOfRange int) container {
 	spanToBeFlipped := lastOfRange - firstOfRange + 1
 
 	newValuesInRange := spanToBeFlipped - currentValuesInRange
-	buffer := make([]uint16, newValuesInRange)
 	cardinalityChange := newValuesInRange - currentValuesInRange
 	newCardinality := len(ac.content) + cardinalityChange
+	if newCardinality > arrayDefaultMaxSize {
+		return ac.toBitmapContainer().inot(firstOfRange, lastOfRange+1)
+	}
+	buffer := make([]uint16, newValuesInRange)
 	if cardinalityChange > 0 {
 		if newCardinality > len(ac.content) {
-			if newCardinality > arrayDefaultMaxSize {
-				bcRet := ac.toBitmapContainer()
-				bcRet.inot(firstOfRange, lastOfRange+1)
-				*ac = *bcRet.toArrayContainer()
-				return bcRet
-			}
 			ac.content = copyOf(ac.content, newCardinality)
 		}
 		base := lastIndex + 1
