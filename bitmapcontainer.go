@@ -1112,13 +1112,27 @@ func (bc *bitmapContainer) iandNotRun16(rc *runContainer16) container {
 
 func (bc *bitmapContainer) andNotArray(value2 *arrayContainer) container {
 	answer := bc.clone().(*bitmapContainer)
-	if len(value2.content) >= 128 {
-		// counting all the bits at the end is faster than updating the
-		// cardinality for each value
-		for _, v := range value2.content {
-			answer.bitmap[v/64] &^= 1 << (v % 64)
+	if len(value2.content) >= 128 && hasPopcntRunStarts() {
+		// With a SIMD kernel, counting all the bits at the end is faster than
+		// updating the cardinality for each value.
+		words, values := answer.bitmap, value2.content
+		for len(values) >= 8 {
+			v := values[:8:8]
+			if v[0]/64 == v[7]/64 {
+				// the values are sorted: they are all in the same word
+				words[v[0]/64] &^= 1<<(v[0]%64) | 1<<(v[1]%64) | 1<<(v[2]%64) | 1<<(v[3]%64) |
+					1<<(v[4]%64) | 1<<(v[5]%64) | 1<<(v[6]%64) | 1<<(v[7]%64)
+			} else {
+				for _, x := range v {
+					words[x/64] &^= 1 << (x % 64)
+				}
+			}
+			values = values[8:]
 		}
-		answer.cardinality = int(popcntSlice(answer.bitmap))
+		for _, x := range values {
+			words[x/64] &^= 1 << (x % 64)
+		}
+		answer.cardinality = int(popcntSlice(words))
 	} else {
 		for _, v := range value2.content {
 			word := answer.bitmap[v/64]
