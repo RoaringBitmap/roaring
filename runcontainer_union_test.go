@@ -339,3 +339,40 @@ func TestRunContainerUnionIntoLimit(t *testing.T) {
 		}
 	}
 }
+
+// A run other than the last one covers all that is left of the argument once the
+// result is large.
+func TestRunContainerInplaceUnionCoveredAfterLimit(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	before := randomRuns(r, 0, 400, 10, 10).iv
+	b := randomRuns(r, 20000, 1000, 10, 10)
+	first, last := b.iv[0].start, b.iv[len(b.iv)-1].last()
+	end := newInterval16Range(60000, 60010)
+	arg := &runContainer16{iv: slices.Concat(before[:1], b.iv, []interval16{end})}
+
+	rc := &runContainer16{iv: slices.Clip(slices.Concat(before, []interval16{newInterval16Range(first, last), end}))}
+	runs := slices.Clone(rc.iv)
+	require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(arg) }))
+	require.Equal(t, runs, rc.iv)
+
+	// one value is missing on either side, or in the middle
+	mid := b.iv[500].start
+	for _, cover := range [][]interval16{
+		{newInterval16Range(first+1, last)},
+		{newInterval16Range(first, last-1)},
+		{newInterval16Range(first, mid-1), newInterval16Range(mid+1, last)},
+	} {
+		rc := &runContainer16{iv: slices.Concat(before, cover, []interval16{end})}
+		rc.iv = rc.mergeRuns(arg)
+		require.Equal(t, runs, rc.iv)
+	}
+}
+
+// A union with few runs makes one allocation for the runs and one for the container.
+func TestRunContainerUnionAllocations(t *testing.T) {
+	r := rand.New(rand.NewSource(12))
+	for _, n := range []int{1, 4, 8, 32} {
+		a, b := randomRuns(r, 0, n, 100, 100), randomRuns(r, 50, n, 100, 100)
+		require.LessOrEqual(t, testing.AllocsPerRun(10, func() { a.union(b) }), 2.0)
+	}
+}

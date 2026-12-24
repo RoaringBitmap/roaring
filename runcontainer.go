@@ -422,7 +422,13 @@ func intersectInterval16s(a, b interval16) (res interval16, isEmpty bool) {
 // union merges two runContainer16s, producing
 // a new runContainer16 with the union of rc and b.
 func (rc *runContainer16) union(b *runContainer16) *runContainer16 {
-	m, _, _ := rc.unionInto(nil, b, math.MaxInt)
+	// Most results fit in this buffer: they need a single allocation.
+	var buf [64]interval16
+	merged, na, nb := rc.unionInto(buf[:0], b, len(buf))
+	m := slices.Clone(merged)
+	if na < len(rc.iv) || nb < len(b.iv) {
+		m = continueUnion(m, rc.iv[na:], b.iv[nb:])
+	}
 	return &runContainer16{iv: m}
 }
 
@@ -2387,12 +2393,13 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 		return rc.iv
 	}
 	// Only the runs i..j-1 of rc can change.
-	last := rc2.iv[len(rc2.iv)-1].last()
+	end2 := rc2.iv[len(rc2.iv)-1]
+	last := end2.last()
 	i, j := rc.touchedRuns(int(rc2.iv[0].start), int(last))
 	if i == j {
 		return slices.Insert(rc.iv, i, rc2.iv...)
 	}
-	if end := rc.iv[j-1]; end.start <= last && last <= end.last() {
+	if end := rc.iv[j-1]; end.start <= end2.start && last <= end.last() {
 		// leave out the runs of rc2 that this run covers
 		k, _ := slices.BinarySearchFunc(rc2.iv, end.start, func(iv interval16, start uint16) int {
 			return int(iv.start) - int(start)
@@ -2419,6 +2426,14 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 		copy(union[i+len(merged):], after)
 		copy(union[i:], merged)
 		return union
+	}
+	if len(left) > 0 && len(left2) > 0 {
+		// a single run may cover all that is left of rc2
+		l := runContainer16{iv: left}
+		if k, _ := l.touchedRuns(int(left2[0].start), int(last)); k < len(left) &&
+			left[k].start <= left2[0].start && left2[len(left2)-1].last() <= left[k].last() {
+			left2 = nil
+		}
 	}
 	total := i + len(merged) + len(left) + len(left2) + len(after) // the most runs that the result can have
 	if total <= cap(rc.iv) {
