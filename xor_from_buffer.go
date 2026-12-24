@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-func (ra *roaringArray) xorFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) xorFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
@@ -25,7 +25,7 @@ func (ra *roaringArray) xorFromBuffer(buf []byte) (int64, error) {
 			}
 		}
 		if ra.keys[pos1] > key {
-			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, xorContainerWithBuffer)
+			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, true)
 			return int64(hdr.consumed), nil
 		}
 		kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
@@ -33,7 +33,7 @@ func (ra *roaringArray) xorFromBuffer(buf []byte) (int64, error) {
 		c, cow := xorContainerWithBuffer(ra.containers[pos1], ra.needCopyOnWrite[pos1], kind, card, payload)
 		if c.isEmpty() {
 			// drop the container at pos1
-			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1+1, pos2+1, dataPos, xorContainerWithBuffer)
+			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1+1, pos2+1, dataPos, true)
 			return int64(hdr.consumed), nil
 		}
 		ra.containers[pos1] = c

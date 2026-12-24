@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // fromBufferOp is an in-place operation with a serialized bitmap, and the same
@@ -298,5 +300,52 @@ func BenchmarkFromBufferOps(b *testing.B) {
 				})
 			}
 		}
+	}
+}
+
+// The functions must not force the callers to allocate their buffers on the heap.
+func TestFromBufferOps_StackBuffer(t *testing.T) {
+	rb := BitmapOf(1, 2, 3, 200000, 200001)
+	data, err := BitmapOf(2, 3, 4, 100000, 200000).ToBytes()
+	require.NoError(t, err)
+	var dst *Bitmap
+	run := func(op func(buf []byte) (int64, error)) float64 {
+		return testing.AllocsPerRun(100, func() {
+			dst = rb.Clone()
+			_, err := op(data)
+			require.NoError(t, err)
+		})
+	}
+	for name, allocs := range map[string][2]float64{
+		"or": {
+			run(func(buf []byte) (int64, error) { return dst.OrFromBuffer(buf) }),
+			run(func(buf []byte) (int64, error) {
+				var page [4096]byte
+				return dst.OrFromBuffer(page[:copy(page[:], buf)])
+			}),
+		},
+		"and": {
+			run(func(buf []byte) (int64, error) { return dst.AndFromBuffer(buf) }),
+			run(func(buf []byte) (int64, error) {
+				var page [4096]byte
+				return dst.AndFromBuffer(page[:copy(page[:], buf)])
+			}),
+		},
+		"andnot": {
+			run(func(buf []byte) (int64, error) { return dst.AndNotFromBuffer(buf) }),
+			run(func(buf []byte) (int64, error) {
+				var page [4096]byte
+				return dst.AndNotFromBuffer(page[:copy(page[:], buf)])
+			}),
+		},
+		"xor": {
+			run(func(buf []byte) (int64, error) { return dst.XorFromBuffer(buf) }),
+			run(func(buf []byte) (int64, error) {
+				var page [4096]byte
+				return dst.XorFromBuffer(page[:copy(page[:], buf)])
+			}),
+		},
+	} {
+		require.Equal(t, allocs[0], allocs[1], name)
 	}
 }
