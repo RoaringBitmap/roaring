@@ -12,7 +12,8 @@ var defaultWorkerCount = runtime.NumCPU()
 // ParOr computes the union (OR) of all provided bitmaps in parallel,
 // where the parameter "parallelism" determines how many workers are to be used
 // (if it is set to 0, a default number of workers is chosen).
-// The result never shares storage with the inputs.
+// Changing the result does not affect the inputs, and vice versa. With
+// copy-on-write, they may share storage until one of them changes.
 func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	var lKey uint32 = maxUint32
 	var hKey uint32
