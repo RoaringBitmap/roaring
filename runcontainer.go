@@ -422,6 +422,10 @@ func intersectInterval16s(a, b interval16) (res interval16, isEmpty bool) {
 // union merges two runContainer16s, producing
 // a new runContainer16 with the union of rc and b.
 func (rc *runContainer16) union(b *runContainer16) *runContainer16 {
+	if total := len(rc.iv) + len(b.iv); total <= 4 {
+		// too few runs for the buffer below to be worth it
+		return &runContainer16{iv: continueUnion(make([]interval16, 0, total), rc.iv, b.iv)}
+	}
 	// Most results fit in this buffer: they need a single allocation.
 	var buf [64]interval16
 	merged, na, nb := rc.unionInto(buf[:0], b, len(buf))
