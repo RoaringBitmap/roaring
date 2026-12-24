@@ -92,9 +92,20 @@ func (ra *roaringArray64) orFromBuckets(buf []byte, buckets []serializedBucket) 
 			ra.mergeBuckets(buf, buckets[i:], pos, pos, internal.OrSerialized)
 			return
 		}
-		internal.OrSerialized(ra.getWritableContainerAtIndex(pos), buf[b.pos:])
+		internal.OrSerialized(ra.getContainerToMerge(pos), buf[b.pos:])
 		pos++
 	}
+}
+
+// getContainerToMerge returns the container at index i, to be modified by an
+// operation with a bucket. It is like getWritableContainerAtIndex, but if the
+// container is shared, its own containers are copied only if they are modified.
+func (ra *roaringArray64) getContainerToMerge(i int) *roaring.Bitmap {
+	if ra.needCopyOnWrite[i] {
+		ra.containers[i] = internal.ShareContainers(ra.containers[i]).(*roaring.Bitmap)
+		ra.needCopyOnWrite[i] = false
+	}
+	return ra.containers[i]
 }
 
 // appendBuckets appends copies of the buckets.
@@ -124,7 +135,7 @@ func (ra *roaringArray64) mergeBuckets(buf []byte, buckets []serializedBucket, d
 			merged.appendContainer(ra.keys[pos], ra.containers[pos], ra.needCopyOnWrite[pos])
 		}
 		if pos < len(ra.keys) && ra.keys[pos] == b.key {
-			c := ra.getWritableContainerAtIndex(pos)
+			c := ra.getContainerToMerge(pos)
 			combine(c, buf[b.pos:])
 			if !c.IsEmpty() {
 				merged.appendContainer(b.key, c, false)
@@ -167,7 +178,7 @@ func (ra *roaringArray64) andFromBuckets(buf []byte, buckets []serializedBucket)
 		if ra.keys[pos] != b.key {
 			continue
 		}
-		c := ra.getWritableContainerAtIndex(pos)
+		c := ra.getContainerToMerge(pos)
 		internal.AndSerialized(c, buf[b.pos:])
 		if !c.IsEmpty() {
 			ra.replaceKeyAndContainerAtIndex(dst, b.key, c, false)
@@ -208,7 +219,7 @@ func (ra *roaringArray64) andNotFromBuckets(buf []byte, buckets []serializedBuck
 		if ra.keys[pos] != b.key {
 			continue
 		}
-		c := ra.getWritableContainerAtIndex(pos)
+		c := ra.getContainerToMerge(pos)
 		internal.AndNotSerialized(c, buf[b.pos:])
 		if !c.IsEmpty() {
 			ra.replaceKeyAndContainerAtIndex(dst, b.key, c, false)
