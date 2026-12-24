@@ -51,10 +51,10 @@ func (ra *roaringArray64) appendCopy(sa roaringArray64, startingindex int) {
 		// since there is no copy-on-write, we need to clone the container (this is important)
 		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 	} else {
-		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 		if !sa.needsCopyOnWrite(startingindex) {
 			sa.setNeedsCopyOnWrite(startingindex)
 		}
+		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 	}
 }
 
@@ -180,7 +180,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 		sa.needCopyOnWrite = make([]bool, len(ra.needCopyOnWrite))
 
 		ra.markAllAsNeedingCopyOnWrite()
-		sa.markAllAsNeedingCopyOnWrite()
+		copy(sa.needCopyOnWrite, ra.needCopyOnWrite)
 
 		// sa.needCopyOnWrite is shared
 	} else {
@@ -267,7 +267,9 @@ func (ra *roaringArray64) cloneContainerAtIndex(i int) *roaring.Bitmap {
 	if !ra.needCopyOnWrite[i] || !c.GetCopyOnWrite() {
 		return c.Clone()
 	}
-	// A union with a bitmap that does not use copy-on-write only reads c.
+	// A union with a bitmap that does not use copy-on-write only reads c. It shares
+	// the containers that are marked as shared: normally all of them, since
+	// setNeedsCopyOnWrite marks them.
 	answer := roaring.NewBitmap()
 	answer.Or(c)
 	answer.SetCopyOnWrite(true)
@@ -560,7 +562,9 @@ func (ra *roaringArray64) advanceUntil(min uint32, pos int) int {
 
 func (ra *roaringArray64) markAllAsNeedingCopyOnWrite() {
 	for i := range ra.needCopyOnWrite {
-		ra.needCopyOnWrite[i] = true
+		if !ra.needCopyOnWrite[i] {
+			ra.setNeedsCopyOnWrite(i)
+		}
 	}
 }
 
@@ -568,7 +572,14 @@ func (ra *roaringArray64) needsCopyOnWrite(i int) bool {
 	return ra.needCopyOnWrite[i]
 }
 
+// setNeedsCopyOnWrite records that the container at index i is shared. From then
+// on, the container must not be modified. If it uses copy-on-write, we therefore
+// mark its own containers as shared now, so that they can be shared later without
+// modifying it (see cloneContainerAtIndex).
 func (ra *roaringArray64) setNeedsCopyOnWrite(i int) {
+	if c := ra.containers[i]; c.GetCopyOnWrite() {
+		c.Clone() // marks the containers of c, we do not need the result
+	}
 	ra.needCopyOnWrite[i] = true
 }
 

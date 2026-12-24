@@ -1940,3 +1940,28 @@ func TestClonesOfWrappedCOWBitmapAreIndependent(t *testing.T) {
 		})
 	}
 }
+
+// If a 32-bit bitmap also uses copy-on-write, a write to a clone copies only the
+// container that it modifies.
+func TestCloneOfWrappedCOWBitmapCopiesLazily(t *testing.T) {
+	const containers = 64
+	b := roaring.NewBitmap()
+	for i := uint32(0); i < containers*8192; i++ {
+		b.Add(8*i + i%7)
+	}
+	b.SetCopyOnWrite(true)
+	rb := Roaring32AsRoaring64(b)
+	rb.SetCopyOnWrite(true)
+	want := rb.GetCardinality()
+
+	// A full copy needs at least one allocation per container.
+	assert.Less(t, testing.AllocsPerRun(10, func() { rb.Clone().Add(7) }), float64(containers))
+	source := rb.Clone()
+	assert.Less(t, testing.AllocsPerRun(10, func() {
+		x := roaring.BitmapOf(7)
+		x.SetCopyOnWrite(true)
+		Roaring32AsRoaring64(x).Or(source)
+	}), float64(containers))
+	assert.Equal(t, want, rb.GetCardinality())
+	assert.False(t, rb.Contains(7))
+}
