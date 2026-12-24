@@ -1962,6 +1962,8 @@ func TestCloneOfWrappedCOWBitmapCopiesLazily(t *testing.T) {
 		x.SetCopyOnWrite(true)
 		Roaring32AsRoaring64(x).Or(source)
 	}), float64(containers))
+	// The number of allocations does not depend on the number of containers.
+	assert.LessOrEqual(t, testing.AllocsPerRun(10, func() { rb.Clone().Add(7) }), 15.0)
 	assert.Equal(t, want, rb.GetCardinality())
 	assert.False(t, rb.Contains(7))
 }

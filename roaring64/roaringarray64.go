@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/RoaringBitmap/roaring/v2"
+	"github.com/RoaringBitmap/roaring/v2/internal"
 )
 
 type roaringArray64 struct {
@@ -267,13 +268,9 @@ func (ra *roaringArray64) cloneContainerAtIndex(i int) *roaring.Bitmap {
 	if !ra.needCopyOnWrite[i] || !c.GetCopyOnWrite() {
 		return c.Clone()
 	}
-	// A union with a bitmap that does not use copy-on-write only reads c. It shares
-	// the containers that are marked as shared: normally all of them, since
-	// setNeedsCopyOnWrite marks them.
-	answer := roaring.NewBitmap()
-	answer.Or(c)
-	answer.SetCopyOnWrite(true)
-	return answer
+	// This shares the containers that are marked as shared: normally all of them,
+	// since setNeedsCopyOnWrite marks them.
+	return internal.CloneShared(c).(*roaring.Bitmap)
 }
 
 // orContainerAtIndex computes the union of the container at index i with the
@@ -578,7 +575,7 @@ func (ra *roaringArray64) needsCopyOnWrite(i int) bool {
 // modifying it (see cloneContainerAtIndex).
 func (ra *roaringArray64) setNeedsCopyOnWrite(i int) {
 	if c := ra.containers[i]; c.GetCopyOnWrite() {
-		c.Clone() // marks the containers of c, we do not need the result
+		internal.MarkShared(c)
 	}
 	ra.needCopyOnWrite[i] = true
 }
