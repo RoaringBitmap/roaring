@@ -305,6 +305,23 @@ func TestRunContainerInplaceUnionLocal(t *testing.T) {
 	}
 }
 
+// The last run of the argument ends right before the last run of the receiver.
+func TestRunContainerInplaceUnionAdjacentToLast(t *testing.T) {
+	r := rand.New(rand.NewSource(10))
+	b := randomRuns(r, 100, 1000, 10, 10)
+	last := int(b.iv[len(b.iv)-1].last())
+	for _, start := range []int{last, last + 1, last + 2} {
+		rc := &runContainer16{iv: []interval16{
+			newInterval16Range(0, 50),
+			newInterval16Range(uint16(start), uint16(start+10)),
+		}}
+		want := unionValues(containerValues(rc), containerValues(b))
+		rc.iv = rc.mergeRuns(b)
+		require.Equal(t, want, containerValues(rc))
+		require.NoError(t, rc.validate())
+	}
+}
+
 // unionInto may stop at any limit, and merging what is left completes the union.
 func TestRunContainerUnionIntoLimit(t *testing.T) {
 	r := rand.New(rand.NewSource(8))

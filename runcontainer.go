@@ -2392,7 +2392,7 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 	if i == j {
 		return slices.Insert(rc.iv, i, rc2.iv...)
 	}
-	if end := rc.iv[j-1]; last <= end.last() {
+	if end := rc.iv[j-1]; end.start <= last && last <= end.last() {
 		// leave out the runs of rc2 that this run covers
 		k, _ := slices.BinarySearchFunc(rc2.iv, end.start, func(iv interval16, start uint16) int {
 			return int(iv.start) - int(start)
