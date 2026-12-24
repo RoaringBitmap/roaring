@@ -11,6 +11,9 @@ type roaringArray64 struct {
 	containers      []*roaring.Bitmap
 	needCopyOnWrite []bool
 	copyOnWrite     bool
+	// borrowed is true if some containers may be 32-bit bitmaps that the caller
+	// can still modify (see Roaring32AsRoaring64), even with needCopyOnWrite set.
+	borrowed bool
 }
 
 var (
@@ -41,6 +44,7 @@ func (ra *roaringArray64) appendContainer(key uint32, value *roaring.Bitmap, mus
 
 func (ra *roaringArray64) appendWithoutCopy(sa roaringArray64, startingindex int) {
 	mustCopyOnWrite := sa.needCopyOnWrite[startingindex]
+	ra.borrowed = ra.borrowed || sa.borrowed
 	ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex], mustCopyOnWrite)
 }
 
@@ -73,6 +77,7 @@ func (ra *roaringArray64) appendCopyMany(sa roaringArray64, startingindex, end i
 func (ra *roaringArray64) appendCopiesUntil(sa roaringArray64, stoppingKey uint32) {
 	// cow only if the two request it, or if we already have a lightweight copy
 	copyonwrite := ra.copyOnWrite && sa.copyOnWrite
+	ra.borrowed = ra.borrowed || sa.borrowed
 
 	for i := 0; i < sa.size(); i++ {
 		if sa.keys[i] >= stoppingKey {
@@ -95,6 +100,7 @@ func (ra *roaringArray64) appendCopiesUntil(sa roaringArray64, stoppingKey uint3
 func (ra *roaringArray64) appendCopiesAfter(sa roaringArray64, beforeStart uint32) {
 	// cow only if the two request it, or if we already have a lightweight copy
 	copyonwrite := ra.copyOnWrite && sa.copyOnWrite
+	ra.borrowed = ra.borrowed || sa.borrowed
 
 	startLocation := sa.getIndex(beforeStart)
 	if startLocation >= 0 {
@@ -173,6 +179,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 
 	// this is where copyOnWrite is used.
 	if ra.copyOnWrite {
+		sa.borrowed = ra.borrowed
 		sa.keys = make([]uint32, len(ra.keys))
 		copy(sa.keys, ra.keys)
 		sa.containers = make([]*roaring.Bitmap, len(ra.containers))

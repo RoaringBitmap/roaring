@@ -100,7 +100,13 @@ func (ra *roaringArray64) orFromBuckets(buf []byte, buckets []serializedBucket) 
 // getContainerToMerge returns the container at index i, to be modified by an
 // operation with a bucket. It is like getWritableContainerAtIndex, but if the
 // container is shared, its own containers are copied only if they are modified.
+// That requires that nobody modifies the shared container, which the caller can do
+// if it is borrowed: it is then copied in full. We cannot mark its containers as
+// needing copy-on-write instead: other goroutines may be reading it.
 func (ra *roaringArray64) getContainerToMerge(i int) *roaring.Bitmap {
+	if ra.borrowed {
+		return ra.getWritableContainerAtIndex(i)
+	}
 	if ra.needCopyOnWrite[i] {
 		ra.containers[i] = internal.ShareContainers(ra.containers[i]).(*roaring.Bitmap)
 		ra.needCopyOnWrite[i] = false
@@ -129,6 +135,7 @@ func (ra *roaringArray64) mergeBuckets(buf []byte, buckets []serializedBucket, d
 		containers:      append(make([]*roaring.Bitmap, 0, total), ra.containers[:dst]...),
 		needCopyOnWrite: append(make([]bool, 0, total), ra.needCopyOnWrite[:dst]...),
 		copyOnWrite:     ra.copyOnWrite,
+		borrowed:        ra.borrowed,
 	}
 	for i, b := range buckets {
 		for ; pos < len(ra.keys) && ra.keys[pos] < b.key; pos++ {

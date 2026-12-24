@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/rand"
 	"runtime"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/RoaringBitmap/roaring/v2"
@@ -243,6 +245,84 @@ func TestFromBufferOpsShared(t *testing.T) {
 		}
 		if bytes := after.TotalAlloc - before.TotalAlloc; bytes > 50000 {
 			t.Errorf("%s: %d bytes allocated", op.name, bytes)
+		}
+	}
+}
+
+// A 32-bit bitmap wrapped with Roaring32AsRoaring64 can be modified after an
+// operation with a clone that uses copy-on-write: the result must not change.
+func TestFromBufferOpsBorrowed(t *testing.T) {
+	sources := []struct {
+		name string
+		make func(t *testing.T, wrapped *Bitmap) *Bitmap
+	}{
+		{"clone", func(_ *testing.T, wrapped *Bitmap) *Bitmap { return wrapped.Clone() }},
+		{"clone of a clone", func(_ *testing.T, wrapped *Bitmap) *Bitmap { return wrapped.Clone().Clone() }},
+		{"flip after", func(_ *testing.T, wrapped *Bitmap) *Bitmap { return Flip(wrapped.Clone(), 9<<32, 9<<32+5) }},
+		{"flip before", func(_ *testing.T, wrapped *Bitmap) *Bitmap {
+			wrapped.highlowcontainer.keys[0] = 1
+			flipped := Flip(wrapped.Clone(), 0, 5)
+			flipped.RemoveRange(0, 1<<32)
+			flipped.highlowcontainer.keys[0] = 0
+			return flipped
+		}},
+		{"merged", func(t *testing.T, wrapped *Bitmap) *Bitmap {
+			wrapped.Add(5 << 32)
+			clone := wrapped.Clone()
+			if _, err := clone.OrFromBuffer(mustPortableBytes(t, BitmapOf(3<<32))); err != nil {
+				t.Fatal(err)
+			}
+			return clone
+		}},
+	}
+	for _, op := range fromBufferOps {
+		for _, source := range sources {
+			bm32 := roaring.BitmapOf(1, 2<<16, 3<<16, 3<<16+1)
+			wrapped := Roaring32AsRoaring64(bm32)
+			wrapped.SetCopyOnWrite(true)
+			rb := source.make(t, wrapped)
+			if !rb.highlowcontainer.needCopyOnWrite[0] || rb.highlowcontainer.containers[0] != bm32 {
+				t.Fatalf("%s: the 32-bit bitmap is not shared", source.name)
+			}
+			if _, err := op.fromBuffer(rb, mustPortableBytes(t, BitmapOf(1<<16, 2<<16, 3<<16))); err != nil {
+				t.Fatal(err)
+			}
+			want := rb.ToArray()
+			bm32.Remove(1)
+			bm32.Remove(3<<16 + 1)
+			bm32.Add(3<<16 + 7)
+			if err := rb.Validate(); err != nil {
+				t.Errorf("%s, %s: %v", op.name, source.name, err)
+			}
+			if !slices.Equal(rb.ToArray(), want) {
+				t.Errorf("%s, %s: the result changed with the 32-bit bitmap", op.name, source.name)
+			}
+		}
+	}
+}
+
+// Clones that use copy-on-write can be modified by different goroutines: this is
+// for the race detector.
+func TestFromBufferOpsConcurrentClones(t *testing.T) {
+	bitmaps := []*Bitmap{BitmapOf(1, 1<<16, 1<<17), Roaring32AsRoaring64(roaring.BitmapOf(1, 1<<16, 1<<17))}
+	buf := mustPortableBytes(t, BitmapOf(1, 5))
+	for _, rb := range bitmaps {
+		rb.SetCopyOnWrite(true)
+		var wg sync.WaitGroup
+		for _, op := range append(fromBufferOps, fromBufferOps...) {
+			clone := rb.Clone()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := op.fromBuffer(clone, buf); err != nil {
+					t.Error(err)
+				}
+				clone.Add(9)
+			}()
+		}
+		wg.Wait()
+		if !rb.Equals(BitmapOf(1, 1<<16, 1<<17)) {
+			t.Error("the original changed")
 		}
 	}
 }
