@@ -5,17 +5,12 @@ import (
 	"slices"
 )
 
-func (ra *roaringArray) xorFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) xorFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
-	ra.xorFromValidatedBuffer(buf, hdr)
-	return int64(hdr.consumed), nil
-}
 
-// xorFromValidatedBuffer is xorFromBuffer for a buffer that was validated.
-func (ra *roaringArray) xorFromValidatedBuffer(buf []byte, hdr parsedBufferHeader) {
 	length1 := len(ra.keys)
 	length2 := hdr.size
 	pos1 := 0
@@ -30,16 +25,16 @@ func (ra *roaringArray) xorFromValidatedBuffer(buf []byte, hdr parsedBufferHeade
 			}
 		}
 		if ra.keys[pos1] > key {
-			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, xorContainerWithBuffer)
-			return
+			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, true)
+			return int64(hdr.consumed), nil
 		}
 		kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
 		dataPos = nextPos
 		c, cow := xorContainerWithBuffer(ra.containers[pos1], ra.needCopyOnWrite[pos1], kind, card, payload)
 		if c.isEmpty() {
 			// drop the container at pos1
-			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1+1, pos2+1, dataPos, xorContainerWithBuffer)
-			return
+			ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1+1, pos2+1, dataPos, true)
+			return int64(hdr.consumed), nil
 		}
 		ra.containers[pos1] = c
 		ra.needCopyOnWrite[pos1] = cow
@@ -47,6 +42,7 @@ func (ra *roaringArray) xorFromValidatedBuffer(buf []byte, hdr parsedBufferHeade
 		pos2++
 	}
 	ra.appendFromBuffer(buf, hdr, pos2, dataPos)
+	return int64(hdr.consumed), nil
 }
 
 // xorContainerWithBuffer returns the symmetric difference of c and a serialized
