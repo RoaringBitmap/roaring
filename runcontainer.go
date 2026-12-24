@@ -2397,6 +2397,10 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 	last := end2.last()
 	i, j := rc.touchedRuns(int(rc2.iv[0].start), int(last))
 	if i == j {
+		if total := len(rc.iv) + len(rc2.iv); total > cap(rc.iv) && total <= 256 {
+			// slices.Insert could allocate nearly twice the space needed
+			return slices.Concat(rc.iv[:i], rc2.iv, rc.iv[i:])
+		}
 		return slices.Insert(rc.iv, i, rc2.iv...)
 	}
 	if end := rc.iv[j-1]; end.start <= end2.start && last <= end.last() {

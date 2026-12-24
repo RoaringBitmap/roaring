@@ -376,3 +376,26 @@ func TestRunContainerUnionAllocations(t *testing.T) {
 		require.LessOrEqual(t, testing.AllocsPerRun(10, func() { a.union(b) }), 2.0)
 	}
 }
+
+// Adding runs apart from those of the receiver does not reserve much more space
+// than needed when there are few runs.
+func TestRunContainerInplaceUnionDisjointCapacity(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	a, b := randomRuns(r, 0, 200, 20, 20), randomRuns(r, 30000, 17, 20, 20)
+	for _, c := range [][2]*runContainer16{{a, b}, {b, a}} {
+		rc := &runContainer16{iv: slices.Clip(slices.Clone(c[0].iv))}
+		arg := slices.Clone(c[1].iv)
+		rc.iv = rc.mergeRuns(c[1])
+		require.Equal(t, slices.Concat(a.iv, b.iv), rc.iv)
+		require.Less(t, cap(rc.iv), 240)
+		require.Equal(t, arg, c[1].iv)
+
+		// with enough space, there is no allocation
+		roomy := &runContainer16{iv: make([]interval16, 0, 300)}
+		require.Zero(t, testing.AllocsPerRun(10, func() {
+			roomy.iv = append(roomy.iv[:0], c[0].iv...)
+			roomy.iv = roomy.mergeRuns(c[1])
+		}))
+		require.Equal(t, rc.iv, roomy.iv)
+	}
+}
