@@ -41,6 +41,7 @@ func checkFromBufferOp(t *testing.T, op fromBufferOp, dst *Bitmap, buf []byte, c
 	got := dst.Clone()
 	got.SetCopyOnWrite(cow)
 	shared := got.Clone()
+	modified := got.Clone()
 	in := bytes.Clone(buf)
 	n, err := op.fromBuffer(got, in)
 	if !bytes.Equal(in, buf) {
@@ -70,6 +71,14 @@ func checkFromBufferOp(t *testing.T, op fromBufferOp, dst *Bitmap, buf []byte, c
 	}
 	if got.GetCopyOnWrite() != cow {
 		t.Fatalf("%s: copy-on-write setting changed", op.name)
+	}
+
+	// the result must not share anything that a clone can modify
+	modified.Flip(0, 1<<17)
+	modified.AddRange(3<<32, 3<<32+10)
+	modified.RunOptimize()
+	if !got.Equals(want) {
+		t.Fatalf("%s: result modified through a clone of the receiver", op.name)
 	}
 
 	// the clone must not share anything that the result can modify
@@ -205,6 +214,34 @@ func TestFromBufferOpsInvalid(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// With copy-on-write, an operation copies only the containers that it modifies.
+func TestFromBufferOpsShared(t *testing.T) {
+	rb := New()
+	for i := uint64(0); i < 100; i++ {
+		for v := uint64(0); v < 1<<16; v += 2 {
+			rb.Add(i<<16 | v)
+		}
+	}
+	rb.SetCopyOnWrite(true)
+	buf := mustPortableBytes(t, BitmapOf(1, 5<<16))
+	for _, op := range fromBufferOps {
+		if op.name == "And" {
+			continue // it drops the containers
+		}
+		r := testing.Benchmark(func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := op.fromBuffer(rb.Clone(), buf); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		if bytes := r.AllocedBytesPerOp(); bytes > 50000 {
+			t.Errorf("%s: %d bytes allocated", op.name, bytes)
 		}
 	}
 }

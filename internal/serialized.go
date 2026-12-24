@@ -10,6 +10,11 @@ var (
 	// bytes and its number of containers.
 	ValidateSerialized func(buf []byte) (size, containers int, err error)
 
+	// ShareContainers returns a new *roaring.Bitmap with the containers of rb,
+	// which it copies only when it modifies them. It does not modify rb, but the
+	// containers of rb must not be modified afterwards.
+	ShareContainers func(rb any) any
+
 	// OrSerialized computes the union of rb with the 32-bit bitmap at the start
 	// of buf, for which ValidateSerialized must have succeeded.
 	OrSerialized func(rb any, buf []byte)
