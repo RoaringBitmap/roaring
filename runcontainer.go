@@ -2387,9 +2387,20 @@ func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
 		return rc.iv
 	}
 	// Only the runs i..j-1 of rc can change.
-	i, j := rc.touchedRuns(int(rc2.iv[0].start), int(rc2.iv[len(rc2.iv)-1].last()))
+	last := rc2.iv[len(rc2.iv)-1].last()
+	i, j := rc.touchedRuns(int(rc2.iv[0].start), int(last))
 	if i == j {
 		return slices.Insert(rc.iv, i, rc2.iv...)
+	}
+	if end := rc.iv[j-1]; last <= end.last() {
+		// leave out the runs of rc2 that this run covers
+		k, _ := slices.BinarySearchFunc(rc2.iv, end.start, func(iv interval16, start uint16) int {
+			return int(iv.start) - int(start)
+		})
+		if k == 0 {
+			return rc.iv
+		}
+		rc2 = &runContainer16{iv: rc2.iv[:k]}
 	}
 
 	// The result often has few runs even if the inputs have many: look for more

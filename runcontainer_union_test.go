@@ -289,6 +289,13 @@ func TestRunContainerInplaceUnionLocal(t *testing.T) {
 		require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(b) }))
 		require.Equal(t, runs, rc.iv)
 	}
+	// the argument has many runs only within the last run of the receiver
+	rc := &runContainer16{iv: slices.Clip(slices.Concat(before[:250], []interval16{cover}))}
+	runs := slices.Clone(rc.iv)
+	arg := &runContainer16{iv: slices.Concat(before[:1], b.iv)}
+	require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(arg) }))
+	require.Equal(t, runs, rc.iv)
+
 	for _, runs := range [][]interval16{before, after, slices.Concat(before, after)} {
 		rc := &runContainer16{iv: slices.Clone(runs)}
 		want := unionValues(containerValues(rc), containerValues(b))
