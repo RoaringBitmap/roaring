@@ -9,6 +9,7 @@ import (
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/bits-and-blooms/bitset"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIsSubset(t *testing.T) {
@@ -317,6 +318,39 @@ func TestRangeRemovalFromContent(t *testing.T) {
 	c := bm.GetCardinality()
 
 	assert.EqualValues(t, 0o0, c)
+}
+
+// Flipping in place must insert and remove containers in the middle of the
+// bitmap, and agree with the Flip function.
+func TestFlipInPlaceInsertAndRemove(t *testing.T) {
+	const k = uint64(1 << 32)
+	bounds := []uint64{0, 1, 2 * k, 2*k + 5, 3 * k, 5*k - 1, 5 * k, 7*k + 100, 9*k + 1, 10 * k, 12 * k, 14 * k}
+	build := func() *Bitmap {
+		r := NewBitmap()
+		r.AddRange(2*k, 5*k) // full containers
+		r.AddRange(9*k, 10*k)
+		for _, v := range []uint64{7, 7 * k, 7*k + 200, 11 * k, 13 * k} {
+			r.Add(v)
+		}
+		return r
+	}
+	want := build()
+	for _, cow := range []bool{false, true} {
+		r := build()
+		r.SetCopyOnWrite(cow)
+		for i, start := range bounds {
+			for _, end := range bounds[i:] {
+				flipped := r.Clone()
+				flipped.Flip(start, end)
+				require.NoError(t, flipped.Validate())
+				require.True(t, flipped.Equals(Flip(r, start, end)), "[%d,%d)", start, end)
+				flipped.Flip(start, end)
+				require.NoError(t, flipped.Validate())
+				require.True(t, flipped.Equals(want), "[%d,%d) twice", start, end)
+				require.True(t, r.Equals(want), "the source changed")
+			}
+		}
+	}
 }
 
 func TestFlipOnEmpty(t *testing.T) {

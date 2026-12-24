@@ -1040,6 +1040,23 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 	hbLast := uint64(highbits(rangeEnd - 1))
 	lbLast := uint64(lowbits(rangeEnd - 1))
 
+	// Inserting or removing one key at a time would shift the rest of the
+	// arrays each time. Instead, open a gap at dst for all the missing keys at
+	// once, and close what is left of it at the end. Containers are read at
+	// src and written at dst, and dst cannot overtake src.
+	ra := &rb.highlowcontainer
+	dst := ra.advanceUntil(uint32(hbStart), -1)
+	last := ra.advanceUntil(uint32(hbLast), dst-1)
+	if last < ra.size() && ra.keys[last] == uint32(hbLast) {
+		last++
+	}
+	missing := int(hbLast-hbStart+1) - (last - dst)
+	if missing > 0 {
+		ra.openGap(dst, missing)
+	}
+	src := dst + missing
+	last += missing
+
 	var max uint64 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint64
@@ -1051,21 +1068,23 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 			containerLast = lbLast
 		}
 
-		i := rb.highlowcontainer.getIndex(uint32(hb))
-
-		if i >= 0 {
-			c := rb.highlowcontainer.getWritableContainerAtIndex(i)
+		var c *roaring.Bitmap
+		if src < last && ra.keys[src] == uint32(hb) {
+			c = ra.getWritableContainerAtIndex(src)
 			c.Flip(containerStart, containerLast+1)
+			src++
 			if c.IsEmpty() {
-				rb.highlowcontainer.removeAtIndex(i)
+				continue
 			}
-		} else { // *think* the range of ones must never be empty.
-			c := roaring.NewBitmap()
+		} else {
+			c = roaring.NewBitmap()
 			c.Flip(containerStart, containerLast+1)
-			if !c.IsEmpty() {
-				rb.highlowcontainer.insertNewKeyValueAt(-i-1, uint32(hb), c)
-			}
 		}
+		ra.replaceKeyAndContainerAtIndex(dst, uint32(hb), c, false)
+		dst++
+	}
+	if dst < src {
+		ra.removeIndexRange(dst, src)
 	}
 }
 

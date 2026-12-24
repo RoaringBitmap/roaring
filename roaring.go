@@ -2062,6 +2062,23 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 	hbLast := uint32(highbits(uint32(rangeEnd - 1)))
 	lbLast := uint32(lowbits(uint32(rangeEnd - 1)))
 
+	// Inserting or removing one key at a time would shift the rest of the
+	// arrays each time. Instead, open a gap at dst for all the missing keys at
+	// once, and close what is left of it at the end. Containers are read at
+	// src and written at dst, and dst cannot overtake src.
+	ra := &rb.highlowcontainer
+	dst := ra.advanceUntil(uint16(hbStart), -1)
+	last := ra.advanceUntil(uint16(hbLast), dst-1)
+	if last < ra.size() && ra.keys[last] == uint16(hbLast) {
+		last++
+	}
+	missing := int(hbLast-hbStart+1) - (last - dst)
+	if missing > 0 {
+		ra.openGap(dst, missing)
+	}
+	src := dst + missing
+	last += missing
+
 	var max uint32 = maxLowBit
 	for hb := hbStart; hb <= hbLast; hb++ {
 		var containerStart uint32
@@ -2073,19 +2090,21 @@ func (rb *Bitmap) Flip(rangeStart, rangeEnd uint64) {
 			containerLast = lbLast
 		}
 
-		i := rb.highlowcontainer.getIndex(uint16(hb))
-
-		if i >= 0 {
-			c := rb.highlowcontainer.getWritableContainerAtIndex(i).inot(int(containerStart), int(containerLast)+1)
-			if !c.isEmpty() {
-				rb.highlowcontainer.setContainerAtIndex(i, c)
-			} else {
-				rb.highlowcontainer.removeAtIndex(i)
+		var c container
+		if src < last && ra.keys[src] == uint16(hb) {
+			c = ra.getWritableContainerAtIndex(src).inot(int(containerStart), int(containerLast)+1)
+			src++
+			if c.isEmpty() {
+				continue
 			}
-		} else { // *think* the range of ones must never be
-			// empty.
-			rb.highlowcontainer.insertNewKeyValueAt(-i-1, uint16(hb), rangeOfOnes(int(containerStart), int(containerLast)))
+		} else {
+			c = rangeOfOnes(int(containerStart), int(containerLast))
 		}
+		ra.replaceKeyAndContainerAtIndex(dst, uint16(hb), c, false)
+		dst++
+	}
+	if dst < src {
+		ra.removeIndexRange(dst, src)
 	}
 }
 
