@@ -49,9 +49,9 @@ func (ra *roaringArray64) appendCopy(sa roaringArray64, startingindex int) {
 	copyonwrite := (ra.copyOnWrite && sa.copyOnWrite) || sa.needsCopyOnWrite(startingindex)
 	if !copyonwrite {
 		// since there is no copy-on-write, we need to clone the container (this is important)
-		ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex].Clone(), copyonwrite)
+		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 	} else {
-		ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex].Clone(), copyonwrite)
+		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 		if !sa.needsCopyOnWrite(startingindex) {
 			sa.setNeedsCopyOnWrite(startingindex)
 		}
@@ -191,7 +191,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 
 		sa.containers = make([]*roaring.Bitmap, len(ra.containers))
 		for i := range sa.containers {
-			sa.containers[i] = ra.containers[i].Clone()
+			sa.containers[i] = ra.cloneContainerAtIndex(i)
 		}
 
 		sa.needCopyOnWrite = make([]bool, len(ra.needCopyOnWrite))
@@ -205,7 +205,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 func (ra *roaringArray64) cloneCopyOnWriteContainers() {
 	for i, needCopyOnWrite := range ra.needCopyOnWrite {
 		if needCopyOnWrite {
-			ra.containers[i] = ra.containers[i].Clone()
+			ra.containers[i] = ra.cloneContainerAtIndex(i)
 			ra.needCopyOnWrite[i] = false
 		}
 		// Even an unshared bucket may contain buffer-backed containers.
@@ -252,10 +252,42 @@ func (ra *roaringArray64) getContainerAtIndex(i int) *roaring.Bitmap {
 
 func (ra *roaringArray64) getWritableContainerAtIndex(i int) *roaring.Bitmap {
 	if ra.needCopyOnWrite[i] {
-		ra.containers[i] = ra.containers[i].Clone()
+		ra.containers[i] = ra.cloneContainerAtIndex(i)
 		ra.needCopyOnWrite[i] = false
 	}
 	return ra.containers[i]
+}
+
+// cloneContainerAtIndex returns a copy of the container at index i. If the
+// container is shared, other goroutines may be using it through another bitmap,
+// so it must not be modified. Its Clone method does modify it when it uses
+// copy-on-write: it marks its own containers as shared.
+func (ra *roaringArray64) cloneContainerAtIndex(i int) *roaring.Bitmap {
+	c := ra.containers[i]
+	if !ra.needCopyOnWrite[i] || !c.GetCopyOnWrite() {
+		return c.Clone()
+	}
+	// A union with a bitmap that does not use copy-on-write only reads c.
+	answer := roaring.NewBitmap()
+	answer.Or(c)
+	answer.SetCopyOnWrite(true)
+	return answer
+}
+
+// orContainerAtIndex computes the union of the container at index i with the
+// container of other at index j, in place, and returns it. Like
+// cloneContainerAtIndex, it does not modify the container of other if it is shared.
+func (ra *roaringArray64) orContainerAtIndex(i int, other *roaringArray64, j int) *roaring.Bitmap {
+	c := ra.getWritableContainerAtIndex(i)
+	if other.needCopyOnWrite[j] && c.GetCopyOnWrite() {
+		// If both used copy-on-write, Or could mark containers of other as shared.
+		c.SetCopyOnWrite(false)
+		c.Or(other.containers[j])
+		c.SetCopyOnWrite(true)
+	} else {
+		c.Or(other.containers[j])
+	}
+	return c
 }
 
 func (ra *roaringArray64) getIndex(x uint32) int {
@@ -341,7 +373,7 @@ func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int,
 			// An interior source-only key: always cloned, so that later
 			// receiver mutations cannot leak into the source.
 			keys = append(keys, s2)
-			containers = append(containers, other.containers[right].Clone())
+			containers = append(containers, other.cloneContainerAtIndex(right))
 			needCopyOnWrite = append(needCopyOnWrite, false)
 			right++
 		} else {
@@ -349,8 +381,7 @@ func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int,
 			if xor {
 				c = roaring.Xor(ra.containers[left], other.containers[right])
 			} else {
-				c = ra.getWritableContainerAtIndex(left)
-				c.Or(other.containers[right])
+				c = ra.orContainerAtIndex(left, other, right)
 			}
 			// The union of two non-empty containers is never empty, so this
 			// only ever drops a container for xor.

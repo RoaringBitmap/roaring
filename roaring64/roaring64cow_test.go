@@ -4,6 +4,7 @@ import (
 	"log"
 	"math/rand"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/RoaringBitmap/roaring/v2"
@@ -1857,5 +1858,85 @@ func TestClearResetsCopyOnWrite64(t *testing.T) {
 		op(b)
 		assert.True(t, b.IsEmpty())
 		assert.True(t, b.GetCopyOnWrite())
+	}
+}
+
+// Separate copy-on-write clones may be used from different goroutines. The 32-bit
+// bitmaps that they share must then not be modified, not even their copy-on-write
+// flags. Run with -race to check it.
+func TestClonesOfWrappedCOWBitmapAreIndependent(t *testing.T) {
+	newWrapped := func() *Bitmap {
+		b := roaring.NewBitmap()
+		b.SetCopyOnWrite(true)
+		b.AddRange(0, 1000)
+		b.AddRange(1<<20, 1<<20+100000)
+		rb := Roaring32AsRoaring64(b)
+		rb.SetCopyOnWrite(true)
+		return rb
+	}
+	newReceiver := func(cow bool, keys ...uint64) *Bitmap {
+		rb := NewBitmap()
+		for _, key := range keys {
+			b := roaring.BitmapOf(5)
+			b.SetCopyOnWrite(cow)
+			rb.highlowcontainer.appendContainer(uint32(key), b, false)
+		}
+		rb.SetCopyOnWrite(cow)
+		return rb
+	}
+	for _, test := range []struct {
+		name string
+		op   func(rb *Bitmap)
+	}{
+		{"Add", func(rb *Bitmap) { rb.Add(5000) }},
+		{"Remove", func(rb *Bitmap) { rb.Remove(5) }},
+		{"AddRange", func(rb *Bitmap) { rb.AddRange(500, 2000) }},
+		{"Or", func(rb *Bitmap) { rb.Or(BitmapOf(5000)) }},
+		{"And", func(rb *Bitmap) { rb.And(BitmapOf(5, 5000)) }},
+		{"AndNot", func(rb *Bitmap) { rb.AndNot(BitmapOf(5, 5000)) }},
+		{"Xor", func(rb *Bitmap) { rb.Xor(BitmapOf(5, 5000)) }},
+		{"Clone", func(rb *Bitmap) { rb.Clone().Add(5000) }},
+		{"CloneWithoutCOW", func(rb *Bitmap) { rb.SetCopyOnWrite(false); rb.Clone().Add(5000) }},
+		{"CloneCopyOnWriteContainers", func(rb *Bitmap) { rb.CloneCopyOnWriteContainers(); rb.Add(5000) }},
+		{"SourceOfOr", func(rb *Bitmap) { newReceiver(true, 0).Or(rb) }},
+		{"SourceOfOrInsert", func(rb *Bitmap) { newReceiver(true, 1).Or(rb) }},
+		{"SourceOfOrAppend", func(rb *Bitmap) { newReceiver(true).Or(rb) }},
+		{"SourceOfOrAppendWithoutCOW", func(rb *Bitmap) { newReceiver(false).Or(rb) }},
+		{"SourceOfOrMerge", func(rb *Bitmap) {
+			x := newReceiver(true, 0, 2)
+			y := rb.Clone()
+			y.highlowcontainer.insertNewKeyValueAt(0, 0, roaring.BitmapOf(1))
+			y.highlowcontainer.keys[1] = 1
+			x.Or(y)
+			x = newReceiver(true, 1, 2)
+			x.Or(y)
+		}},
+		{"SourceOfXorAppend", func(rb *Bitmap) { newReceiver(true).Xor(rb) }},
+		{"SourceOfXorInsert", func(rb *Bitmap) { newReceiver(true, 1).Xor(rb) }},
+		{"SourceOfUnion", func(rb *Bitmap) { Or(rb, BitmapOf(1<<40)) }},
+		{"SourceOfParOr", func(rb *Bitmap) { ParOr(2, rb, BitmapOf(1<<40), newReceiver(true, 0)) }},
+		{"SourceOfParOrSingleKey", func(rb *Bitmap) { ParOr(2, rb, NewBitmap()) }},
+		{"SourceOfFastOr", func(rb *Bitmap) { FastOr(newReceiver(true, 0), rb) }},
+		{"Flip", func(rb *Bitmap) { rb.Flip(0, 10) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rb := newWrapped()
+			want := newWrapped()
+			clones := []*Bitmap{rb.Clone(), rb.Clone(), rb.Clone(), rb.Clone()}
+			var wg sync.WaitGroup
+			for _, clone := range clones {
+				wg.Add(1)
+				go func(clone *Bitmap) {
+					defer wg.Done()
+					test.op(clone)
+				}(clone)
+			}
+			wg.Wait()
+			require.True(t, rb.Equals(want))
+			for _, clone := range clones {
+				require.NoError(t, clone.Validate())
+				require.True(t, clone.Equals(clones[0]))
+			}
+		})
 	}
 }
