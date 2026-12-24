@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand"
+	"runtime"
 	"testing"
 
 	"github.com/RoaringBitmap/roaring/v2"
@@ -234,15 +235,15 @@ func TestFromBufferOpsShared(t *testing.T) {
 		if op.name == "And" {
 			continue // it drops the containers
 		}
-		r := testing.Benchmark(func(b *testing.B) {
-			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
-				if _, err := op.fromBuffer(rb.Clone(), buf); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-		if bytes := r.AllocedBytesPerOp(); bytes > 50000 {
+		clone := rb.Clone()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := op.fromBuffer(clone, buf)
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes := after.TotalAlloc - before.TotalAlloc; bytes > 50000 {
 			t.Errorf("%s: %d bytes allocated", op.name, bytes)
 		}
 	}
