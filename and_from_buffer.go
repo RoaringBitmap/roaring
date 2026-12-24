@@ -10,8 +10,8 @@ import (
 // result, before copying it to a slice of the right size.
 const runScratchSize = 256
 
-func (ra *roaringArray) andFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) andFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
