@@ -273,6 +273,31 @@ func TestRunContainerInplaceUnionSmallResult(t *testing.T) {
 	}
 }
 
+// Many runs before or after the values of the argument do not require more space.
+func TestRunContainerInplaceUnionLocal(t *testing.T) {
+	r := rand.New(rand.NewSource(9))
+	before := randomRuns(r, 0, 1000, 10, 10).iv
+	b := randomRuns(r, 20000, 600, 10, 10)
+	after := randomRuns(r, 40000, 1000, 10, 10).iv
+	cover := newInterval16Range(b.iv[0].start, b.iv[len(b.iv)-1].last())
+	for _, runs := range [][]interval16{
+		slices.Concat(before, []interval16{cover}),
+		slices.Concat([]interval16{cover}, after),
+		slices.Concat(before, []interval16{cover}, after),
+	} {
+		rc := &runContainer16{iv: slices.Clip(slices.Clone(runs))}
+		require.Zero(t, testing.AllocsPerRun(10, func() { rc.iv = rc.mergeRuns(b) }))
+		require.Equal(t, runs, rc.iv)
+	}
+	for _, runs := range [][]interval16{before, after, slices.Concat(before, after)} {
+		rc := &runContainer16{iv: slices.Clone(runs)}
+		want := unionValues(containerValues(rc), containerValues(b))
+		rc.iv = rc.mergeRuns(b)
+		require.Equal(t, want, containerValues(rc))
+		require.NoError(t, rc.validate())
+	}
+}
+
 // unionInto may stop at any limit, and merging what is left completes the union.
 func TestRunContainerUnionIntoLimit(t *testing.T) {
 	r := rand.New(rand.NewSource(8))

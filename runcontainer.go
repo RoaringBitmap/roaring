@@ -2383,29 +2383,46 @@ func (rc *runContainer16) inplaceUnion(rc2 *runContainer16) container {
 // mergeRuns returns the merged intervals of rc and rc2, which must be distinct.
 // It may use the memory of rc.iv.
 func (rc *runContainer16) mergeRuns(rc2 *runContainer16) []interval16 {
+	if rc2.isEmpty() {
+		return rc.iv
+	}
+	// Only the runs i..j-1 of rc can change.
+	i, j := rc.touchedRuns(int(rc2.iv[0].start), int(rc2.iv[len(rc2.iv)-1].last()))
+	if i == j {
+		return slices.Insert(rc.iv, i, rc2.iv...)
+	}
+
 	// The result often has few runs even if the inputs have many: look for more
 	// space only if it does not fit in this buffer.
 	var buf [256]interval16
-	merged, na, nb := rc.unionInto(buf[:0], rc2, len(buf))
-	left, left2 := rc.iv[na:], rc2.iv[nb:]
-	total := len(merged) + len(left) + len(left2) // the most runs that the result can have
-	if len(merged) == total {
-		if total <= cap(rc.iv) {
-			return append(rc.iv[:0], merged...)
+	touched := runContainer16{iv: rc.iv[i:j]}
+	merged, na, nb := touched.unionInto(buf[:0], rc2, len(buf))
+	left, left2, after := touched.iv[na:], rc2.iv[nb:], rc.iv[j:]
+	if len(left)+len(left2) == 0 {
+		// like slices.Replace, without clearing the unused runs
+		total := i + len(merged) + len(after)
+		if total > cap(rc.iv) {
+			return slices.Concat(rc.iv[:i], merged, after)
 		}
-		return slices.Clone(merged)
+		union := rc.iv[:total]
+		copy(union[i+len(merged):], after)
+		copy(union[i:], merged)
+		return union
 	}
+	total := i + len(merged) + len(left) + len(left2) + len(after) // the most runs that the result can have
 	if total <= cap(rc.iv) {
 		// Move the runs left in rc to the end of the storage and merge from the
 		// start. The merge writes at most one run per run read, so with only
 		// len(left2) runs coming from elsewhere, it cannot overwrite a run not
 		// yet read.
 		storage := rc.iv[:total]
-		moved := storage[total-len(left):]
-		copy(moved, left)
-		return continueUnion(append(storage[:0], merged...), moved, left2)
+		moved := storage[total-len(left)-len(after):]
+		copy(moved, rc.iv[i+na:])
+		union := continueUnion(append(storage[:i], merged...), moved[:len(left)], left2)
+		return append(union, moved[len(left):]...)
 	}
-	union := continueUnion(append(make([]interval16, 0, total), merged...), left, left2)
+	union := append(make([]interval16, 0, total), rc.iv[:i]...)
+	union = append(continueUnion(append(union, merged...), left, left2), after...)
 	if len(union) >= total/4 {
 		return union // the unused space may serve for the next union
 	}
@@ -2422,11 +2439,11 @@ func continueUnion(m, a, b []interval16) []interval16 {
 	return m
 }
 
-// addInterval adds the values of iv in place, merging the runs it touches.
-func (rc *runContainer16) addInterval(iv interval16) {
-	start, last := int(iv.start), int(iv.last())
-	// runs i..j-1 overlap or touch iv
-	i, j := 0, len(rc.iv)
+// touchedRuns returns i and j such that the runs i..j-1 of rc are the ones that
+// overlap or touch the values from start to last. If there is none, i and j are
+// the position where a run with these values goes.
+func (rc *runContainer16) touchedRuns(start, last int) (i, j int) {
+	j = len(rc.iv)
 	for i < j {
 		h := int(uint(i+j) >> 1)
 		if int(rc.iv[h].last())+1 < start {
@@ -2444,6 +2461,13 @@ func (rc *runContainer16) addInterval(iv interval16) {
 			j = h
 		}
 	}
+	return i, j
+}
+
+// addInterval adds the values of iv in place, merging the runs it touches.
+func (rc *runContainer16) addInterval(iv interval16) {
+	start, last := int(iv.start), int(iv.last())
+	i, j := rc.touchedRuns(start, last)
 	if i == j {
 		rc.iv = slices.Insert(rc.iv, i, iv)
 		return
