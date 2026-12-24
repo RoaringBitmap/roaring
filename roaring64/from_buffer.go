@@ -271,7 +271,7 @@ func (ra *roaringArray64) xorFromBuckets(buf []byte, buckets []serializedBucket)
 			ra.mergeBuckets(buf, buckets[i:], pos, pos, internal.XorSerialized)
 			return
 		}
-		c := ra.getWritableContainerAtIndex(pos)
+		c := ra.getContainerToMerge(pos)
 		internal.XorSerialized(c, buf[b.pos:])
 		if c.IsEmpty() {
 			// drop the container at pos
