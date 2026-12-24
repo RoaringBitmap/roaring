@@ -117,9 +117,14 @@ func validateBitmapPayload(card int, payload []byte) error {
 	return bc.validate()
 }
 
-// parseBufferHeader finds the parts of a serialized bitmap, and checks that buf
-// is long enough for the header. It does not set consumed.
-func parseBufferHeader(buf []byte) (parsedBufferHeader, error) {
+// parseBuffer validates the portable Roaring32 framing, the container
+// keys, the payload bounds and the content of each container, before any mutation
+// of the receiver. It accepts the buffers for which FromBuffer followed by
+// Validate succeeds, and no others.
+//
+// If validated is true, buf must have passed this validation before: only the
+// header is read, and consumed is not set.
+func parseBuffer(buf []byte, validated bool) (parsedBufferHeader, error) {
 	if len(buf) < 4 {
 		return parsedBufferHeader{}, fmt.Errorf("error in roaringArray.orFromBuffer: truncated header (%d bytes)", len(buf))
 	}
@@ -151,7 +156,7 @@ func parseBufferHeader(buf []byte) (parsedBufferHeader, error) {
 		}
 		size = int(sizeU32)
 		if size == 0 {
-			return parsedBufferHeader{size: 0, descStart: 8, dataStart: 8}, nil
+			return parsedBufferHeader{size: 0, consumed: 8}, nil
 		}
 		descStart = 8
 		hasOffsets = true
@@ -166,29 +171,15 @@ func parseBufferHeader(buf []byte) (parsedBufferHeader, error) {
 	if headerTail > len(buf)-descStart {
 		return parsedBufferHeader{}, fmt.Errorf("malformed bitmap: truncated descriptive or offset header")
 	}
-	return parsedBufferHeader{
-		size:        size,
-		isRunBitmap: isRunBitmap,
-		descStart:   descStart,
-		dataStart:   descStart + headerTail,
-	}, nil
-}
-
-// parseAndValidateBuffer validates the portable Roaring32 framing, the container
-// keys, the payload bounds and the content of each container, before any mutation
-// of the receiver. It accepts the buffers for which FromBuffer followed by
-// Validate succeeds, and no others.
-func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
-	hdr, err := parseBufferHeader(buf)
-	if err != nil {
-		return parsedBufferHeader{}, err
+	dataStart := descStart + headerTail
+	if validated {
+		return parsedBufferHeader{size: size, isRunBitmap: isRunBitmap, descStart: descStart, dataStart: dataStart}, nil
 	}
 
-	isRunBitmap := hdr.isRunBitmap
-	pos := hdr.dataStart
+	pos := dataStart
 	var prevKey uint16
-	for i := 0; i < hdr.size; i++ {
-		d := hdr.descStart + i*4
+	for i := 0; i < size; i++ {
+		d := descStart + i*4
 		key := binary.LittleEndian.Uint16(buf[d:])
 		card := int(binary.LittleEndian.Uint16(buf[d+2:])) + 1
 
@@ -234,8 +225,13 @@ func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
 		}
 	}
 
-	hdr.consumed = pos
-	return hdr, nil
+	return parsedBufferHeader{
+		size:        size,
+		isRunBitmap: isRunBitmap,
+		descStart:   descStart,
+		dataStart:   dataStart,
+		consumed:    pos,
+	}, nil
 }
 
 func nextSerializedContainer(buf []byte, isRunBitmap []byte, descStart, idx, dataPos int) (contype, int, []byte, int) {
@@ -254,18 +250,15 @@ func nextSerializedContainer(buf []byte, isRunBitmap []byte, descStart, idx, dat
 	return bitmapContype, card, buf[dataPos:end], end
 }
 
-func (ra *roaringArray) orFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) orFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
-	ra.orFromValidatedBuffer(buf, hdr)
-	return int64(hdr.consumed), nil
-}
+	if hdr.size == 0 {
+		return int64(hdr.consumed), nil
+	}
 
-// orFromValidatedBuffer is orFromBuffer for a buffer that was validated: hdr
-// comes from parseBufferHeader or parseAndValidateBuffer.
-func (ra *roaringArray) orFromValidatedBuffer(buf []byte, hdr parsedBufferHeader) {
 	length1 := len(ra.keys)
 	length2 := hdr.size
 	pos1 := 0
@@ -284,8 +277,8 @@ main:
 				}
 				s1 = ra.keys[pos1]
 			} else if s1 > s2 {
-				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, unionContainerWithBuffer)
-				return
+				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, false)
+				return int64(hdr.consumed), nil
 			} else {
 				kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
 				dataPos = nextPos
@@ -304,6 +297,7 @@ main:
 	}
 
 	ra.appendFromBuffer(buf, hdr, pos2, dataPos)
+	return int64(hdr.consumed), nil
 }
 
 // appendFromBuffer appends copies of the serialized containers from pos2 on.
@@ -327,9 +321,12 @@ func (ra *roaringArray) appendFromBuffer(buf []byte, hdr parsedBufferHeader, pos
 // single linear pass once a source-only key must be inserted before the end of
 // ra.keys, or a container must be dropped. The first dst containers are final,
 // and pos1 and pos2 are the next positions in ra and in the buffer. Containers
-// with the same key are merged with combine, and dropped if the result is empty.
-func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, dst, pos1, pos2, dataPos int,
-	combine func(c container, cow bool, kind contype, card int, payload []byte) (container, bool)) {
+// with the same key are merged with xorContainerWithBuffer if xor is set, and
+// unionContainerWithBuffer otherwise. They are dropped if the result is empty.
+//
+// The operation is not a function parameter: with an indirect call, the compiler
+// would move the buffers of the callers to the heap.
+func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, dst, pos1, pos2, dataPos int, xor bool) {
 	length1 := len(ra.keys)
 	length2 := hdr.size
 
@@ -376,7 +373,12 @@ func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, 
 		} else {
 			kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
 			dataPos = nextPos
-			newCont, newCOW := combine(ra.containers[pos1], ra.needCopyOnWrite[pos1], kind, card, payload)
+			newCont, newCOW := ra.containers[pos1], ra.needCopyOnWrite[pos1]
+			if xor {
+				newCont, newCOW = xorContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			} else {
+				newCont, newCOW = unionContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			}
 			if !newCont.isEmpty() {
 				keys = append(keys, s1)
 				containers = append(containers, newCont)

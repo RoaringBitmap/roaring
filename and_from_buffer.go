@@ -10,17 +10,12 @@ import (
 // result, before copying it to a slice of the right size.
 const runScratchSize = 256
 
-func (ra *roaringArray) andFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) andFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
-	ra.andFromValidatedBuffer(buf, hdr)
-	return int64(hdr.consumed), nil
-}
 
-// andFromValidatedBuffer is andFromBuffer for a buffer that was validated.
-func (ra *roaringArray) andFromValidatedBuffer(buf []byte, hdr parsedBufferHeader) {
 	length1 := len(ra.keys)
 	pos1 := 0
 	dst := 0
@@ -46,6 +41,7 @@ func (ra *roaringArray) andFromValidatedBuffer(buf []byte, hdr parsedBufferHeade
 		pos1++
 	}
 	ra.resize(dst)
+	return int64(hdr.consumed), nil
 }
 
 // intersectContainerWithBuffer returns the intersection of c with a serialized

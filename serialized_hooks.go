@@ -4,21 +4,21 @@ import "github.com/RoaringBitmap/roaring/v2/internal"
 
 func init() {
 	internal.ValidateSerialized = func(buf []byte) (size, containers int, err error) {
-		hdr, err := parseAndValidateBuffer(buf)
+		hdr, err := parseBuffer(buf, false)
 		return hdr.consumed, hdr.size, err
 	}
 	internal.OrSerialized = func(rb any, buf []byte) {
-		withValidatedBuffer(rb, buf, (*roaringArray).orFromValidatedBuffer)
+		mustSucceed(rb.(*Bitmap).highlowcontainer.orFromBuffer(buf, true))
 	}
 	internal.AndSerialized = func(rb any, buf []byte) {
-		withValidatedBuffer(rb, buf, (*roaringArray).andFromValidatedBuffer)
+		mustSucceed(rb.(*Bitmap).highlowcontainer.andFromBuffer(buf, true))
 	}
 }
 
-func withValidatedBuffer(rb any, buf []byte, op func(ra *roaringArray, buf []byte, hdr parsedBufferHeader)) {
-	hdr, err := parseBufferHeader(buf)
+// mustSucceed panics if an operation with a validated buffer fails: the buffer
+// was not validated, or it was modified since.
+func mustSucceed(_ int64, err error) {
 	if err != nil {
-		panic(err) // the buffer was not validated, or it was modified since
+		panic(err)
 	}
-	op(&rb.(*Bitmap).highlowcontainer, buf, hdr)
 }
