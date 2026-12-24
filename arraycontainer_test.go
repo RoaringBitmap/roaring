@@ -278,14 +278,15 @@ func TestArrayContainerEtc070(t *testing.T) {
 
 	// not will promote to bitmapContainer if card is big enough
 	ac = newArrayContainer()
-	ac.inot(0, MaxUint16+1)
+	flipped := ac.inot(0, MaxUint16+1)
 	rc = newRunContainer16Range(0, MaxUint16)
 
-	assert.True(t, rc.equals(ac))
+	assert.IsType(t, &bitmapContainer{}, flipped)
+	assert.True(t, rc.equals(flipped))
 
-	// comparing two array containers with different card
+	// comparing an array container with a container of different card
 	ac2 := newArrayContainer()
-	assert.False(t, ac2.equals(ac))
+	assert.False(t, ac2.equals(flipped))
 
 	// comparing two arrays with same card but different content
 	ac3 := newArrayContainer()
