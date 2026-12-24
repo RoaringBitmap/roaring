@@ -284,7 +284,7 @@ main:
 				}
 				s1 = ra.keys[pos1]
 			} else if s1 > s2 {
-				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, unionContainerWithBuffer)
+				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, false)
 				return
 			} else {
 				kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
@@ -327,9 +327,12 @@ func (ra *roaringArray) appendFromBuffer(buf []byte, hdr parsedBufferHeader, pos
 // single linear pass once a source-only key must be inserted before the end of
 // ra.keys, or a container must be dropped. The first dst containers are final,
 // and pos1 and pos2 are the next positions in ra and in the buffer. Containers
-// with the same key are merged with combine, and dropped if the result is empty.
-func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, dst, pos1, pos2, dataPos int,
-	combine func(c container, cow bool, kind contype, card int, payload []byte) (container, bool)) {
+// with the same key are merged with xorContainerWithBuffer if xor is set, and
+// unionContainerWithBuffer otherwise. They are dropped if the result is empty.
+//
+// The operation is not a function parameter: with an indirect call, the compiler
+// would move the buffers of the callers to the heap.
+func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, dst, pos1, pos2, dataPos int, xor bool) {
 	length1 := len(ra.keys)
 	length2 := hdr.size
 
@@ -376,7 +379,12 @@ func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, 
 		} else {
 			kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
 			dataPos = nextPos
-			newCont, newCOW := combine(ra.containers[pos1], ra.needCopyOnWrite[pos1], kind, card, payload)
+			newCont, newCOW := ra.containers[pos1], ra.needCopyOnWrite[pos1]
+			if xor {
+				newCont, newCOW = xorContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			} else {
+				newCont, newCOW = unionContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			}
 			if !newCont.isEmpty() {
 				keys = append(keys, s1)
 				containers = append(containers, newCont)
