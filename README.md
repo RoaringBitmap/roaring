@@ -244,6 +244,8 @@ source is untrusted. If it returns an error, the bitmap is unchanged:
 	}
 ```
 
+Similarly, ``AndFromBuffer`` computes the intersection with a serialized bitmap.
+
 Given N integers in [0,x), then the serialized size in bytes of
 a Roaring bitmap should never exceed this bound:
 

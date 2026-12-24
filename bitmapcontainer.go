@@ -853,8 +853,44 @@ func (bc *bitmapContainer) iand(a container) container {
 }
 
 func (bc *bitmapContainer) iandRun16(rc *runContainer16) container {
-	rcb := newBitmapContainerFromRun(rc)
-	return bc.iandBitmap(rcb)
+	if len(rc.iv) > 64 {
+		// With many short runs at irregular positions, the branches below are
+		// hard to predict. The array is not allocated on the heap.
+		var words [maxCapacity / 64]uint64
+		for _, iv := range rc.iv {
+			setBitmapRange(words[:], int(iv.start), int(iv.last())+1)
+		}
+		return bc.iandBitmap(&bitmapContainer{bitmap: words[:]})
+	}
+
+	word := 0         // the words before this one are done
+	keep := uint64(0) // the bits to keep in this word
+	for _, iv := range rc.iv {
+		first, last := int(iv.start), int(iv.last())
+		if first/64 != word {
+			bc.bitmap[word] &= keep
+			clear(bc.bitmap[word+1 : first/64])
+			word = first / 64
+			keep = 0
+		}
+		fromFirst := ^uint64(0) << (first % 64)
+		toLast := ^uint64(0) >> (63 - last%64)
+		if last/64 == word {
+			keep |= fromFirst & toLast
+		} else {
+			bc.bitmap[word] &= keep | fromFirst
+			word = last / 64
+			keep = toLast
+		}
+	}
+	bc.bitmap[word] &= keep
+	clear(bc.bitmap[word+1:])
+
+	bc.cardinality = int(popcntSlice(bc.bitmap))
+	if bc.cardinality <= arrayDefaultMaxSize {
+		return bc.toArrayContainer()
+	}
+	return bc
 }
 
 func (bc *bitmapContainer) iandArray(ac *arrayContainer) container {
