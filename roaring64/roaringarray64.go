@@ -377,6 +377,18 @@ func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int,
 	ra.appendCopyMany(*other, right, length2)
 }
 
+// openGap shifts the entries from index i onward by n positions, leaving n
+// stale entries at i. The caller must overwrite them or remove them with
+// removeIndexRange.
+func (ra *roaringArray64) openGap(i, n int) {
+	ra.keys = append(ra.keys, make([]uint32, n)...)
+	ra.containers = append(ra.containers, make([]*roaring.Bitmap, n)...)
+	ra.needCopyOnWrite = append(ra.needCopyOnWrite, make([]bool, n)...)
+	copy(ra.keys[i+n:], ra.keys[i:])
+	copy(ra.containers[i+n:], ra.containers[i:])
+	copy(ra.needCopyOnWrite[i+n:], ra.needCopyOnWrite[i:])
+}
+
 func (ra *roaringArray64) remove(key uint32) bool {
 	i := ra.binarySearch(0, int64(len(ra.keys)), key)
 	if i >= 0 { // if a new key
