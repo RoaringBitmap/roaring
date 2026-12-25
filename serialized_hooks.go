@@ -25,6 +25,9 @@ func init() {
 	internal.OrSerialized = func(rb any, buf []byte) {
 		mustSucceed(rb.(*Bitmap).highlowcontainer.orFromBuffer(buf, true))
 	}
+	internal.AndSerialized = func(rb any, buf []byte) {
+		mustSucceed(rb.(*Bitmap).highlowcontainer.andFromBuffer(buf, true))
+	}
 }
 
 // mustSucceed panics if an operation with a validated buffer fails: the buffer

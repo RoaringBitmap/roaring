@@ -157,3 +157,41 @@ func (ra *roaringArray64) mergeBuckets(buf []byte, buckets []serializedBucket, d
 	}
 	*ra = merged
 }
+
+// AndFromBuffer computes the intersection of rb and the serialized bitmap in buf,
+// in the format of WriteTo, storing the result in rb and returning the exact
+// number of bytes consumed from buf. It does not create a temporary bitmap.
+//
+// Like OrFromBuffer, it validates its input in full before it modifies rb, and it
+// retains no references to buf: see OrFromBuffer for details.
+func (rb *Bitmap) AndFromBuffer(buf []byte) (int64, error) {
+	buckets, consumed, err := validateSerialized(buf)
+	if err != nil {
+		return 0, err
+	}
+	rb.highlowcontainer.andFromBuckets(buf, buckets)
+	return int64(consumed), nil
+}
+
+func (ra *roaringArray64) andFromBuckets(buf []byte, buckets []serializedBucket) {
+	pos, dst := 0, 0
+	for _, b := range buckets {
+		if pos < len(ra.keys) && ra.keys[pos] < b.key {
+			pos = ra.advanceUntil(b.key, pos)
+		}
+		if pos == len(ra.keys) {
+			break
+		}
+		if ra.keys[pos] != b.key {
+			continue
+		}
+		c := ra.getContainerToMerge(pos)
+		internal.AndSerialized(c, buf[b.pos:])
+		if !c.IsEmpty() {
+			ra.replaceKeyAndContainerAtIndex(dst, b.key, c, false)
+			dst++
+		}
+		pos++
+	}
+	ra.resize(dst)
+}

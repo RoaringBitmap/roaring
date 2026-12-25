@@ -24,6 +24,7 @@ type fromBufferOp struct {
 
 var fromBufferOps = []fromBufferOp{
 	{"Or", (*Bitmap).OrFromBuffer, Or, (*Bitmap).Or},
+	{"And", (*Bitmap).AndFromBuffer, And, (*Bitmap).And},
 }
 
 // checkFromBufferOp applies op to dst and buf, and compares with ReadFrom,

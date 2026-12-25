@@ -18,4 +18,7 @@ var (
 	// OrSerialized computes the union of rb with the 32-bit bitmap at the start
 	// of buf, for which ValidateSerialized must have succeeded.
 	OrSerialized func(rb any, buf []byte)
+
+	// AndSerialized is like OrSerialized, for the intersection.
+	AndSerialized func(rb any, buf []byte)
 )
