@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-func (ra *roaringArray) xorFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) xorFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}

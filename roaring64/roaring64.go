@@ -1303,7 +1303,9 @@ func (rb *Bitmap) Validate() error {
 // independent empty bitmap. Callers should not rely on changes to one
 // bitmap being reflected in the other.
 func Roaring32AsRoaring64(bm32 *roaring.Bitmap) *Bitmap {
-	return roaring32AsRoaring64(bm32, 0)
+	rb := roaring32AsRoaring64(bm32, 0)
+	rb.highlowcontainer.borrowed = !rb.IsEmpty()
+	return rb
 }
 
 func roaring32AsRoaring64(bm32 *roaring.Bitmap, key uint32) *Bitmap {

@@ -413,7 +413,7 @@ func (rb *Bitmap) FromBuffer(buf []byte) (p int64, err error) {
 // need to call Validate afterwards, provided that rb was valid to begin with and
 // that buf is not modified during the call.
 func (rb *Bitmap) OrFromBuffer(buf []byte) (int64, error) {
-	return rb.highlowcontainer.orFromBuffer(buf)
+	return rb.highlowcontainer.orFromBuffer(buf, false)
 }
 
 // AndFromBuffer computes the intersection of rb and the serialized portable
@@ -424,7 +424,7 @@ func (rb *Bitmap) OrFromBuffer(buf []byte) (int64, error) {
 // in full before it modifies rb: if buf is truncated or invalid, it returns
 // (0, err) and leaves rb unchanged. See OrFromBuffer for the details.
 func (rb *Bitmap) AndFromBuffer(buf []byte) (int64, error) {
-	return rb.highlowcontainer.andFromBuffer(buf)
+	return rb.highlowcontainer.andFromBuffer(buf, false)
 }
 
 // AndNotFromBuffer computes the difference between rb and the serialized
@@ -435,7 +435,7 @@ func (rb *Bitmap) AndFromBuffer(buf []byte) (int64, error) {
 // in full before it modifies rb: if buf is truncated or invalid, it returns
 // (0, err) and leaves rb unchanged. See OrFromBuffer for the details.
 func (rb *Bitmap) AndNotFromBuffer(buf []byte) (int64, error) {
-	return rb.highlowcontainer.andNotFromBuffer(buf)
+	return rb.highlowcontainer.andNotFromBuffer(buf, false)
 }
 
 // XorFromBuffer computes the symmetric difference of rb and the serialized
@@ -446,7 +446,7 @@ func (rb *Bitmap) AndNotFromBuffer(buf []byte) (int64, error) {
 // in full before it modifies rb: if buf is truncated or invalid, it returns
 // (0, err) and leaves rb unchanged. See OrFromBuffer for the details.
 func (rb *Bitmap) XorFromBuffer(buf []byte) (int64, error) {
-	return rb.highlowcontainer.xorFromBuffer(buf)
+	return rb.highlowcontainer.xorFromBuffer(buf, false)
 }
 
 // RunOptimize converts each container to its most compact encoding: run-length encoding

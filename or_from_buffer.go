@@ -117,11 +117,14 @@ func validateBitmapPayload(card int, payload []byte) error {
 	return bc.validate()
 }
 
-// parseAndValidateBuffer validates the portable Roaring32 framing, the container
+// parseBuffer validates the portable Roaring32 framing, the container
 // keys, the payload bounds and the content of each container, before any mutation
 // of the receiver. It accepts the buffers for which FromBuffer followed by
 // Validate succeeds, and no others.
-func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
+//
+// If validated is true, buf must have passed this validation before: only the
+// header is read, and consumed is not set.
+func parseBuffer(buf []byte, validated bool) (parsedBufferHeader, error) {
 	if len(buf) < 4 {
 		return parsedBufferHeader{}, fmt.Errorf("error in roaringArray.orFromBuffer: truncated header (%d bytes)", len(buf))
 	}
@@ -169,6 +172,9 @@ func parseAndValidateBuffer(buf []byte) (parsedBufferHeader, error) {
 		return parsedBufferHeader{}, fmt.Errorf("malformed bitmap: truncated descriptive or offset header")
 	}
 	dataStart := descStart + headerTail
+	if validated {
+		return parsedBufferHeader{size: size, isRunBitmap: isRunBitmap, descStart: descStart, dataStart: dataStart}, nil
+	}
 
 	pos := dataStart
 	var prevKey uint16
@@ -244,8 +250,8 @@ func nextSerializedContainer(buf []byte, isRunBitmap []byte, descStart, idx, dat
 	return bitmapContype, card, buf[dataPos:end], end
 }
 
-func (ra *roaringArray) orFromBuffer(buf []byte) (int64, error) {
-	hdr, err := parseAndValidateBuffer(buf)
+func (ra *roaringArray) orFromBuffer(buf []byte, validated bool) (int64, error) {
+	hdr, err := parseBuffer(buf, validated)
 	if err != nil {
 		return 0, err
 	}
