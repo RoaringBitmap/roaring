@@ -31,6 +31,9 @@ func init() {
 	internal.AndNotSerialized = func(rb any, buf []byte) {
 		mustSucceed(rb.(*Bitmap).highlowcontainer.andNotFromBuffer(buf, true))
 	}
+	internal.XorSerialized = func(rb any, buf []byte) {
+		mustSucceed(rb.(*Bitmap).highlowcontainer.xorFromBuffer(buf, true))
+	}
 }
 
 // mustSucceed panics if an operation with a validated buffer fails: the buffer
