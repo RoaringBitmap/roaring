@@ -195,3 +195,56 @@ func (ra *roaringArray64) andFromBuckets(buf []byte, buckets []serializedBucket)
 	}
 	ra.resize(dst)
 }
+
+// AndNotFromBuffer computes the difference between rb and the serialized bitmap
+// in buf, in the format of WriteTo, storing the result in rb and returning the
+// exact number of bytes consumed from buf. It does not create a temporary bitmap.
+//
+// Like OrFromBuffer, it validates its input in full before it modifies rb, and it
+// retains no references to buf: see OrFromBuffer for details.
+func (rb *Bitmap) AndNotFromBuffer(buf []byte) (int64, error) {
+	buckets, consumed, err := validateSerialized(buf)
+	if err != nil {
+		return 0, err
+	}
+	rb.highlowcontainer.andNotFromBuckets(buf, buckets)
+	return int64(consumed), nil
+}
+
+func (ra *roaringArray64) andNotFromBuckets(buf []byte, buckets []serializedBucket) {
+	pos, dst := 0, 0
+	for _, b := range buckets {
+		if pos < len(ra.keys) && ra.keys[pos] < b.key {
+			next := ra.advanceUntil(b.key, pos)
+			ra.moveContainers(dst, pos, next)
+			dst += next - pos
+			pos = next
+		}
+		if pos == len(ra.keys) {
+			break
+		}
+		if ra.keys[pos] != b.key {
+			continue
+		}
+		c := ra.getContainerToMerge(pos)
+		internal.AndNotSerialized(c, buf[b.pos:])
+		if !c.IsEmpty() {
+			ra.replaceKeyAndContainerAtIndex(dst, b.key, c, false)
+			dst++
+		}
+		pos++
+	}
+	ra.moveContainers(dst, pos, len(ra.keys))
+	ra.resize(dst + len(ra.keys) - pos)
+}
+
+// moveContainers moves the containers in [begin, end) to dst, which must not
+// exceed begin.
+func (ra *roaringArray64) moveContainers(dst, begin, end int) {
+	if dst == begin {
+		return
+	}
+	copy(ra.keys[dst:], ra.keys[begin:end])
+	copy(ra.containers[dst:], ra.containers[begin:end])
+	copy(ra.needCopyOnWrite[dst:], ra.needCopyOnWrite[begin:end])
+}

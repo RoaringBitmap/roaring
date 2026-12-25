@@ -246,7 +246,8 @@ source is untrusted. If it returns an error, the bitmap is unchanged:
 
 Similarly, ``AndFromBuffer``, ``AndNotFromBuffer`` and ``XorFromBuffer`` compute the
 intersection, the difference and the symmetric difference with a serialized bitmap.
-The 64-bit bitmaps of the ``roaring64`` package have the methods ``OrFromBuffer`` and ``AndFromBuffer`` as well.
+The 64-bit bitmaps of the ``roaring64`` package have the methods ``OrFromBuffer``, ``AndFromBuffer`` and
+``AndNotFromBuffer`` as well.
 
 Given N integers in [0,x), then the serialized size in bytes of
 a Roaring bitmap should never exceed this bound:
