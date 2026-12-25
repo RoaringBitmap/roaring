@@ -12,7 +12,8 @@ var defaultWorkerCount = runtime.NumCPU()
 // ParOr computes the union (OR) of all provided bitmaps in parallel,
 // where the parameter "parallelism" determines how many workers are to be used
 // (if it is set to 0, a default number of workers is chosen).
-// The result never shares storage with the inputs.
+// Changing the result does not affect the inputs, and vice versa. With
+// copy-on-write, they may share storage until one of them changes.
 func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 	var lKey uint32 = maxUint32
 	var hKey uint32
@@ -40,8 +41,16 @@ func ParOr(parallelism int, bitmaps ...*Bitmap) *Bitmap {
 		// All bitmaps have the same key,
 		// we can merge the 32-bit roaring bitmaps in parallel
 		var bms32s = make([]*roaring.Bitmap, 0, len(bitmaps))
+		var last *roaringArray64
 		for _, b := range bitmaps {
-			bms32s = append(bms32s, b.highlowcontainer.containers...)
+			if !b.IsEmpty() {
+				bms32s = append(bms32s, b.highlowcontainer.containers...)
+				last = &b.highlowcontainer
+			}
+		}
+		if len(bms32s) == 1 {
+			// roaring.ParOr would call Clone, see cloneContainerAtIndex.
+			return roaring32AsRoaring64(last.cloneContainerAtIndex(0), lKey)
 		}
 		return roaring32AsRoaring64(roaring.ParOr(parallelism, bms32s...), lKey)
 	}
@@ -254,7 +263,7 @@ func iorOnRange(ra1, ra2 *roaringArray64, start, last uint32) *roaringArray64 {
 				}
 				key1 = ra1.getKeyAtIndex(idx1)
 			} else if key1 > key2 {
-				ra1.insertNewKeyValueAt(idx1, key2, ra2.getContainerAtIndex(idx2).Clone())
+				ra1.insertNewKeyValueAt(idx1, key2, ra2.cloneContainerAtIndex(idx2))
 				idx2++
 				idx1++
 				length1++
@@ -263,13 +272,8 @@ func iorOnRange(ra1, ra2 *roaringArray64, start, last uint32) *roaringArray64 {
 				}
 				key2 = ra2.getKeyAtIndex(idx2)
 			} else {
-				c1 := ra1.getWritableContainerAtIndex(idx1)
-
 				// ra1.containers[idx1] = c1.lazyIOR(ra2.getContainerAtIndex(idx2))
-				c1.Or(ra2.getContainerAtIndex(idx2))
-				ra1.setContainerAtIndex(idx1, c1)
-
-				ra1.needCopyOnWrite[idx1] = false
+				ra1.orContainerAtIndex(idx1, ra2, idx2)
 				idx1++
 				idx2++
 				if idx1 >= length1 || idx2 >= length2 {

@@ -731,7 +731,7 @@ main:
 				rb.highlowcontainer.mergeBulk(&x2.highlowcontainer, pos1, pos1, pos2, false)
 				return
 			} else {
-				rb.highlowcontainer.getWritableContainerAtIndex(pos1).Or(x2.highlowcontainer.getContainerAtIndex(pos2))
+				rb.highlowcontainer.orContainerAtIndex(pos1, &x2.highlowcontainer, pos2)
 				pos1++
 				pos2++
 				if (pos1 == length1) || (pos2 == length2) {

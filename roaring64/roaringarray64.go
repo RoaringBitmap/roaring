@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/RoaringBitmap/roaring/v2"
+	"github.com/RoaringBitmap/roaring/v2/internal"
 )
 
 type roaringArray64 struct {
@@ -53,12 +54,12 @@ func (ra *roaringArray64) appendCopy(sa roaringArray64, startingindex int) {
 	copyonwrite := (ra.copyOnWrite && sa.copyOnWrite) || sa.needsCopyOnWrite(startingindex)
 	if !copyonwrite {
 		// since there is no copy-on-write, we need to clone the container (this is important)
-		ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex].Clone(), copyonwrite)
+		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 	} else {
-		ra.appendContainer(sa.keys[startingindex], sa.containers[startingindex].Clone(), copyonwrite)
 		if !sa.needsCopyOnWrite(startingindex) {
 			sa.setNeedsCopyOnWrite(startingindex)
 		}
+		ra.appendContainer(sa.keys[startingindex], sa.cloneContainerAtIndex(startingindex), copyonwrite)
 	}
 }
 
@@ -187,7 +188,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 		sa.needCopyOnWrite = make([]bool, len(ra.needCopyOnWrite))
 
 		ra.markAllAsNeedingCopyOnWrite()
-		sa.markAllAsNeedingCopyOnWrite()
+		copy(sa.needCopyOnWrite, ra.needCopyOnWrite)
 
 		// sa.needCopyOnWrite is shared
 	} else {
@@ -198,7 +199,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 
 		sa.containers = make([]*roaring.Bitmap, len(ra.containers))
 		for i := range sa.containers {
-			sa.containers[i] = ra.containers[i].Clone()
+			sa.containers[i] = ra.cloneContainerAtIndex(i)
 		}
 
 		sa.needCopyOnWrite = make([]bool, len(ra.needCopyOnWrite))
@@ -212,7 +213,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 func (ra *roaringArray64) cloneCopyOnWriteContainers() {
 	for i, needCopyOnWrite := range ra.needCopyOnWrite {
 		if needCopyOnWrite {
-			ra.containers[i] = ra.containers[i].Clone()
+			ra.containers[i] = ra.cloneContainerAtIndex(i)
 			ra.needCopyOnWrite[i] = false
 		}
 		// Even an unshared bucket may contain buffer-backed containers.
@@ -259,10 +260,40 @@ func (ra *roaringArray64) getContainerAtIndex(i int) *roaring.Bitmap {
 
 func (ra *roaringArray64) getWritableContainerAtIndex(i int) *roaring.Bitmap {
 	if ra.needCopyOnWrite[i] {
-		ra.containers[i] = ra.containers[i].Clone()
+		ra.containers[i] = ra.cloneContainerAtIndex(i)
 		ra.needCopyOnWrite[i] = false
 	}
 	return ra.containers[i]
+}
+
+// cloneContainerAtIndex returns a copy of the container at index i. If the
+// container is shared, other goroutines may be using it through another bitmap,
+// so it must not be modified. Its Clone method does modify it when it uses
+// copy-on-write: it marks its own containers as shared.
+func (ra *roaringArray64) cloneContainerAtIndex(i int) *roaring.Bitmap {
+	c := ra.containers[i]
+	if !ra.needCopyOnWrite[i] || !c.GetCopyOnWrite() {
+		return c.Clone()
+	}
+	// This shares the containers that are marked as shared: normally all of them,
+	// since setNeedsCopyOnWrite marks them.
+	return internal.CloneShared(c).(*roaring.Bitmap)
+}
+
+// orContainerAtIndex computes the union of the container at index i with the
+// container of other at index j, in place, and returns it. Like
+// cloneContainerAtIndex, it does not modify the container of other if it is shared.
+func (ra *roaringArray64) orContainerAtIndex(i int, other *roaringArray64, j int) *roaring.Bitmap {
+	c := ra.getWritableContainerAtIndex(i)
+	if other.needCopyOnWrite[j] && c.GetCopyOnWrite() {
+		// If both used copy-on-write, Or could mark containers of other as shared.
+		c.SetCopyOnWrite(false)
+		c.Or(other.containers[j])
+		c.SetCopyOnWrite(true)
+	} else {
+		c.Or(other.containers[j])
+	}
+	return c
 }
 
 func (ra *roaringArray64) getIndex(x uint32) int {
@@ -348,7 +379,7 @@ func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int,
 			// An interior source-only key: always cloned, so that later
 			// receiver mutations cannot leak into the source.
 			keys = append(keys, s2)
-			containers = append(containers, other.containers[right].Clone())
+			containers = append(containers, other.cloneContainerAtIndex(right))
 			needCopyOnWrite = append(needCopyOnWrite, false)
 			right++
 		} else {
@@ -356,8 +387,7 @@ func (ra *roaringArray64) mergeBulk(other *roaringArray64, dst, left, right int,
 			if xor {
 				c = roaring.Xor(ra.containers[left], other.containers[right])
 			} else {
-				c = ra.getWritableContainerAtIndex(left)
-				c.Or(other.containers[right])
+				c = ra.orContainerAtIndex(left, other, right)
 			}
 			// The union of two non-empty containers is never empty, so this
 			// only ever drops a container for xor.
@@ -548,7 +578,9 @@ func (ra *roaringArray64) advanceUntil(min uint32, pos int) int {
 
 func (ra *roaringArray64) markAllAsNeedingCopyOnWrite() {
 	for i := range ra.needCopyOnWrite {
-		ra.needCopyOnWrite[i] = true
+		if !ra.needCopyOnWrite[i] {
+			ra.setNeedsCopyOnWrite(i)
+		}
 	}
 }
 
@@ -556,7 +588,14 @@ func (ra *roaringArray64) needsCopyOnWrite(i int) bool {
 	return ra.needCopyOnWrite[i]
 }
 
+// setNeedsCopyOnWrite records that the container at index i is shared. From then
+// on, the container must not be modified. If it uses copy-on-write, we therefore
+// mark its own containers as shared now, so that they can be shared later without
+// modifying it (see cloneContainerAtIndex).
 func (ra *roaringArray64) setNeedsCopyOnWrite(i int) {
+	if c := ra.containers[i]; c.GetCopyOnWrite() {
+		internal.MarkShared(c)
+	}
 	ra.needCopyOnWrite[i] = true
 }
 
