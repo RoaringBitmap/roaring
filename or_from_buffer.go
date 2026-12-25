@@ -271,7 +271,7 @@ main:
 				}
 				s1 = ra.keys[pos1]
 			} else if s1 > s2 {
-				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos2, dataPos)
+				ra.mergeBulkFromBuffer(buf, hdr, pos1, pos1, pos2, dataPos, false)
 				return int64(hdr.consumed), nil
 			} else {
 				kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
@@ -290,25 +290,37 @@ main:
 		}
 	}
 
-	if pos2 < length2 {
-		rem := length2 - pos2
-		ra.keys = slices.Grow(ra.keys, rem)
-		ra.containers = slices.Grow(ra.containers, rem)
-		ra.needCopyOnWrite = slices.Grow(ra.needCopyOnWrite, rem)
-		for ; pos2 < length2; pos2++ {
-			key := binary.LittleEndian.Uint16(buf[hdr.descStart+pos2*4:])
-			kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
-			dataPos = nextPos
-			ra.appendContainer(key, cloneContainerFromBuffer(kind, card, payload), false)
-		}
-	}
-
+	ra.appendFromBuffer(buf, hdr, pos2, dataPos)
 	return int64(hdr.consumed), nil
 }
 
-// mergeBulkFromBuffer finishes an in-place union in a single linear pass once a
-// source-only key must be inserted before the end of ra.keys.
-func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, pos1, pos2, dataPos int) {
+// appendFromBuffer appends copies of the serialized containers from pos2 on.
+func (ra *roaringArray) appendFromBuffer(buf []byte, hdr parsedBufferHeader, pos2, dataPos int) {
+	rem := hdr.size - pos2
+	if rem <= 0 {
+		return
+	}
+	ra.keys = slices.Grow(ra.keys, rem)
+	ra.containers = slices.Grow(ra.containers, rem)
+	ra.needCopyOnWrite = slices.Grow(ra.needCopyOnWrite, rem)
+	for ; pos2 < hdr.size; pos2++ {
+		key := binary.LittleEndian.Uint16(buf[hdr.descStart+pos2*4:])
+		kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
+		dataPos = nextPos
+		ra.appendContainer(key, cloneContainerFromBuffer(kind, card, payload), false)
+	}
+}
+
+// mergeBulkFromBuffer finishes an in-place union or symmetric difference in a
+// single linear pass once a source-only key must be inserted before the end of
+// ra.keys, or a container must be dropped. The first dst containers are final,
+// and pos1 and pos2 are the next positions in ra and in the buffer. Containers
+// with the same key are merged with xorContainerWithBuffer if xor is set, and
+// unionContainerWithBuffer otherwise. They are dropped if the result is empty.
+//
+// The operation is not a function parameter: with an indirect call, the compiler
+// would move the buffers of the callers to the heap.
+func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, dst, pos1, pos2, dataPos int, xor bool) {
 	length1 := len(ra.keys)
 	length2 := hdr.size
 
@@ -329,13 +341,13 @@ func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, 
 	}
 	distinct += (length1 - l) + (length2 - r)
 
-	total := pos1 + distinct
-	keys := make([]uint16, pos1, total)
-	containers := make([]container, pos1, total)
-	needCOW := make([]bool, pos1, total)
-	copy(keys, ra.keys[:pos1])
-	copy(containers, ra.containers[:pos1])
-	copy(needCOW, ra.needCopyOnWrite[:pos1])
+	total := dst + distinct
+	keys := make([]uint16, dst, total)
+	containers := make([]container, dst, total)
+	needCOW := make([]bool, dst, total)
+	copy(keys, ra.keys[:dst])
+	copy(containers, ra.containers[:dst])
+	copy(needCOW, ra.needCopyOnWrite[:dst])
 
 	for pos1 < length1 && pos2 < length2 {
 		s1 := ra.keys[pos1]
@@ -355,10 +367,17 @@ func (ra *roaringArray) mergeBulkFromBuffer(buf []byte, hdr parsedBufferHeader, 
 		} else {
 			kind, card, payload, nextPos := nextSerializedContainer(buf, hdr.isRunBitmap, hdr.descStart, pos2, dataPos)
 			dataPos = nextPos
-			newCont, newCOW := unionContainerWithBuffer(ra.containers[pos1], ra.needCopyOnWrite[pos1], kind, card, payload)
-			keys = append(keys, s1)
-			containers = append(containers, newCont)
-			needCOW = append(needCOW, newCOW)
+			newCont, newCOW := ra.containers[pos1], ra.needCopyOnWrite[pos1]
+			if xor {
+				newCont, newCOW = xorContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			} else {
+				newCont, newCOW = unionContainerWithBuffer(newCont, newCOW, kind, card, payload)
+			}
+			if !newCont.isEmpty() {
+				keys = append(keys, s1)
+				containers = append(containers, newCont)
+				needCOW = append(needCOW, newCOW)
+			}
 			pos1++
 			pos2++
 		}
