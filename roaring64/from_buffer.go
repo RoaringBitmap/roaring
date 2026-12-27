@@ -104,7 +104,7 @@ func (ra *roaringArray64) orFromBuckets(buf []byte, buckets []serializedBucket) 
 // if it is borrowed: it is then copied in full. We cannot mark its containers as
 // needing copy-on-write instead: other goroutines may be reading it.
 func (ra *roaringArray64) getContainerToMerge(i int) *roaring.Bitmap {
-	if ra.borrowed {
+	if ra.isBorrowed(i) {
 		return ra.getWritableContainerAtIndex(i)
 	}
 	if ra.needCopyOnWrite[i] {

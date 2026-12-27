@@ -2058,9 +2058,21 @@ func TestRunOptimizeOfCOWCloneOfBorrowedBitmap(t *testing.T) {
 		b.Add(v)
 	}
 	rb := Roaring32AsRoaring64(b)
+	const containers = 64
+	for c := uint64(0); c < containers; c++ { // bitmap containers that stay as they are
+		for v := uint64(0); v < 65536; v += 2 {
+			rb.Add(1<<32 | c<<16 | v)
+		}
+	}
+	for v := uint64(0); v < 60000; v++ { // becomes a run container
+		rb.Add(1<<32 | containers<<16 | v)
+	}
 	rb.SetCopyOnWrite(true)
 	clone := rb.Clone()
 	want := rb.GetCardinality()
+	// Only the 32-bit bitmap with key 0 is borrowed: the containers of the other one
+	// are shared if they do not change.
+	assert.Less(t, testing.AllocsPerRun(5, func() { rb.Clone().RunOptimize() }), float64(containers))
 	clone.RunOptimize()
 	require.True(t, clone.HasRunCompression())
 	require.False(t, b.HasRunCompression())

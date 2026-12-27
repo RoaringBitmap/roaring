@@ -12,8 +12,9 @@ type roaringArray64 struct {
 	containers      []*roaring.Bitmap
 	needCopyOnWrite []bool
 	copyOnWrite     bool
-	// borrowed is true if some containers may be 32-bit bitmaps that the caller
-	// can still modify (see Roaring32AsRoaring64), even with needCopyOnWrite set.
+	// borrowed is true if the container with key 0 may be a 32-bit bitmap that the
+	// caller can still modify (see Roaring32AsRoaring64), even with needCopyOnWrite
+	// set. The other containers are never borrowed.
 	borrowed bool
 }
 
@@ -27,17 +28,22 @@ var (
 // runOptimize compresses the element containers to minimize space consumed.
 // Another bitmap, possibly used by another goroutine, may hold the containers that
 // need copy-on-write. We do not modify them: if there is something to optimize, we
-// replace them with an optimized copy. The caller can still modify those that are
-// borrowed, so that the copy cannot share their containers.
+// replace them with an optimized copy. The caller can still modify a borrowed
+// container, so that the copy cannot share its containers.
 func (ra *roaringArray64) runOptimize() {
 	for i, c := range ra.containers {
 		if !ra.needCopyOnWrite[i] {
 			c.RunOptimize()
-		} else if optimized := internal.RunOptimizeShared(c, !ra.borrowed).(*roaring.Bitmap); optimized != c {
+		} else if optimized := internal.RunOptimizeShared(c, !ra.isBorrowed(i)).(*roaring.Bitmap); optimized != c {
 			ra.containers[i] = optimized
 			ra.needCopyOnWrite[i] = false
 		}
 	}
+}
+
+// isBorrowed returns true if the caller may still modify the container at index i.
+func (ra *roaringArray64) isBorrowed(i int) bool {
+	return ra.borrowed && ra.keys[i] == 0
 }
 
 func (ra *roaringArray64) appendContainer(key uint32, value *roaring.Bitmap, mustCopyOnWrite bool) {

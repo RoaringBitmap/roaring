@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 
 	"github.com/RoaringBitmap/roaring/v2/internal"
 )
@@ -141,45 +140,6 @@ func (ra *roaringArray) runOptimize() {
 	for i := range ra.containers {
 		ra.containers[i] = ra.containers[i].toEfficientContainer()
 	}
-}
-
-// runOptimizedCopy returns a copy of ra with the result of runOptimize, or nil if
-// runOptimize would not change any container. It does not modify ra. The copy shares
-// the containers that do not change if frozen is true (nobody modifies ra from then
-// on) or if they need copy-on-write.
-func (ra *roaringArray) runOptimizedCopy(frozen bool) *roaringArray {
-	var sa *roaringArray
-	for i, c := range ra.containers {
-		optimized := c.toEfficientContainer()
-		if optimized == c {
-			continue
-		}
-		if sa == nil {
-			sa = &roaringArray{
-				keys:            slices.Clone(ra.keys),
-				containers:      make([]container, len(ra.containers)),
-				needCopyOnWrite: make([]bool, len(ra.containers)),
-				copyOnWrite:     ra.copyOnWrite,
-			}
-		}
-		sa.containers[i] = optimized
-	}
-	if sa == nil {
-		return nil
-	}
-	// The containers that are still missing do not change.
-	for i, c := range ra.containers {
-		if sa.containers[i] != nil {
-			continue
-		}
-		if frozen || ra.needCopyOnWrite[i] {
-			sa.containers[i] = c
-			sa.needCopyOnWrite[i] = true
-		} else {
-			sa.containers[i] = c.clone()
-		}
-	}
-	return sa
 }
 
 func (ra *roaringArray) appendContainer(key uint16, value container, mustCopyOnWrite bool) {
