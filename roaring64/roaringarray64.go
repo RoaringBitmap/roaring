@@ -25,15 +25,18 @@ var (
 )
 
 // runOptimize compresses the element containers to minimize space consumed.
-// Q: how does this interact with copyOnWrite and needCopyOnWrite?
-// A: since we aren't changing the logical content, just the representation,
-//
-//	we don't bother to check the needCopyOnWrite bits. We replace
-//	(possibly all) elements of ra.containers in-place with space
-//	optimized versions.
+// Another bitmap, possibly used by another goroutine, may hold the containers that
+// need copy-on-write. We do not modify them: if there is something to optimize, we
+// replace them with an optimized copy. The caller can still modify those that are
+// borrowed, so that the copy cannot share their containers.
 func (ra *roaringArray64) runOptimize() {
-	for i := range ra.containers {
-		ra.containers[i].RunOptimize()
+	for i, c := range ra.containers {
+		if !ra.needCopyOnWrite[i] {
+			c.RunOptimize()
+		} else if optimized := internal.RunOptimizeShared(c, !ra.borrowed).(*roaring.Bitmap); optimized != c {
+			ra.containers[i] = optimized
+			ra.needCopyOnWrite[i] = false
+		}
 	}
 }
 

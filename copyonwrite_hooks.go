@@ -25,4 +25,12 @@ func init() {
 		}
 		return answer
 	}
+	internal.RunOptimizeShared = func(rb any, frozen bool) any {
+		x := rb.(*Bitmap)
+		optimized := x.highlowcontainer.runOptimizedCopy(frozen)
+		if optimized == nil {
+			return x
+		}
+		return &Bitmap{highlowcontainer: *optimized}
+	}
 }
