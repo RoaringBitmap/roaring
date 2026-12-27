@@ -1,6 +1,7 @@
 package roaring64
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"math/rand"
@@ -2122,6 +2123,53 @@ func TestRunOptimizeAfterCopyOfBorrowedBitmap(t *testing.T) {
 			require.Equal(t, want, clone.GetCardinality())
 			require.NoError(t, clone.Validate())
 			require.NoError(t, other.Validate())
+		})
+	}
+}
+
+// Once a wrapper has been emptied, it no longer holds the borrowed bitmap: the clones of
+// what it holds next share the containers that RunOptimize does not change.
+func TestRunOptimizeAfterEmptyingBorrowedBitmap(t *testing.T) {
+	const containers = 64
+	source := NewBitmap()
+	for v := uint64(0); v < containers<<16; v += 2 { // bitmap containers that stay as they are
+		source.Add(v)
+	}
+	for v := uint64(containers << 16); v < containers<<16+5000; v++ { // becomes a run container
+		source.Add(v)
+	}
+	serialized, err := source.ToBytes()
+	require.NoError(t, err)
+	for name, refill := range map[string]func(rb *Bitmap) error{
+		"Clear": func(rb *Bitmap) error {
+			rb.Clear()
+			rb.Or(source)
+			return nil
+		},
+		"And": func(rb *Bitmap) error {
+			rb.And(NewBitmap())
+			rb.Or(source)
+			return nil
+		},
+		"ReadFrom": func(rb *Bitmap) error {
+			_, err := rb.ReadFrom(bytes.NewReader(serialized))
+			return err
+		},
+		"UnmarshalBinary": func(rb *Bitmap) error { return rb.UnmarshalBinary(serialized) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := roaring.BitmapOf(1, 2, 3)
+			rb := Roaring32AsRoaring64(b)
+			require.NoError(t, refill(rb))
+			rb.SetCopyOnWrite(true)
+			assert.Less(t, testing.AllocsPerRun(5, func() { rb.Clone().RunOptimize() }), float64(containers))
+			clone := rb.Clone()
+			clone.RunOptimize()
+			clone.Add(1)
+			require.True(t, rb.Equals(source))
+			require.Equal(t, source.GetCardinality()+1, clone.GetCardinality())
+			require.NoError(t, clone.Validate())
+			require.True(t, b.Equals(roaring.BitmapOf(1, 2, 3)))
 		})
 	}
 }

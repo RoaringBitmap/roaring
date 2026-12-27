@@ -156,6 +156,9 @@ func (ra *roaringArray64) resize(newsize int) {
 	ra.keys = ra.keys[:newsize]
 	ra.containers = ra.containers[:newsize]
 	ra.needCopyOnWrite = ra.needCopyOnWrite[:newsize]
+	if newsize == 0 {
+		ra.borrowed = false
+	}
 }
 
 // reserveForRead empties ra before deserializing size buckets into it. The
