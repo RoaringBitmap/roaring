@@ -12,8 +12,9 @@ type roaringArray64 struct {
 	containers      []*roaring.Bitmap
 	needCopyOnWrite []bool
 	copyOnWrite     bool
-	// borrowed is true if some containers may be 32-bit bitmaps that the caller
-	// can still modify (see Roaring32AsRoaring64), even with needCopyOnWrite set.
+	// borrowed is true if the container with key 0 may be a 32-bit bitmap that the
+	// caller can still modify (see Roaring32AsRoaring64), even with needCopyOnWrite
+	// set. The other containers are never borrowed.
 	borrowed bool
 }
 
@@ -25,16 +26,23 @@ var (
 )
 
 // runOptimize compresses the element containers to minimize space consumed.
-// Q: how does this interact with copyOnWrite and needCopyOnWrite?
-// A: since we aren't changing the logical content, just the representation,
-//
-//	we don't bother to check the needCopyOnWrite bits. We replace
-//	(possibly all) elements of ra.containers in-place with space
-//	optimized versions.
+// Another bitmap, possibly used by another goroutine, may hold the containers that
+// need copy-on-write. We do not modify them: if there is something to optimize, we
+// replace them with an optimized copy. The caller can still modify a borrowed
+// container, so that the copy cannot share its containers.
 func (ra *roaringArray64) runOptimize() {
-	for i := range ra.containers {
-		ra.containers[i].RunOptimize()
+	for i, c := range ra.containers {
+		if !ra.needCopyOnWrite[i] {
+			c.RunOptimize()
+		} else if optimized := internal.RunOptimizeShared(c, !ra.isBorrowed(i)).(*roaring.Bitmap); optimized != c {
+			ra.replaceSharedContainer(i, optimized)
+		}
 	}
+}
+
+// isBorrowed returns true if the caller may still modify the container at index i.
+func (ra *roaringArray64) isBorrowed(i int) bool {
+	return ra.borrowed && ra.keys[i] == 0
 }
 
 func (ra *roaringArray64) appendContainer(key uint32, value *roaring.Bitmap, mustCopyOnWrite bool) {
@@ -148,6 +156,9 @@ func (ra *roaringArray64) resize(newsize int) {
 	ra.keys = ra.keys[:newsize]
 	ra.containers = ra.containers[:newsize]
 	ra.needCopyOnWrite = ra.needCopyOnWrite[:newsize]
+	if newsize == 0 {
+		ra.borrowed = false
+	}
 }
 
 // reserveForRead empties ra before deserializing size buckets into it. The
@@ -213,8 +224,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 func (ra *roaringArray64) cloneCopyOnWriteContainers() {
 	for i, needCopyOnWrite := range ra.needCopyOnWrite {
 		if needCopyOnWrite {
-			ra.containers[i] = ra.cloneContainerAtIndex(i)
-			ra.needCopyOnWrite[i] = false
+			ra.replaceSharedContainer(i, ra.cloneContainerAtIndex(i))
 		}
 		// Even an unshared bucket may contain buffer-backed containers.
 		ra.containers[i].CloneCopyOnWriteContainers()
@@ -260,10 +270,19 @@ func (ra *roaringArray64) getContainerAtIndex(i int) *roaring.Bitmap {
 
 func (ra *roaringArray64) getWritableContainerAtIndex(i int) *roaring.Bitmap {
 	if ra.needCopyOnWrite[i] {
-		ra.containers[i] = ra.cloneContainerAtIndex(i)
-		ra.needCopyOnWrite[i] = false
+		ra.replaceSharedContainer(i, ra.cloneContainerAtIndex(i))
 	}
 	return ra.containers[i]
+}
+
+// replaceSharedContainer replaces the container at index i, which needs copy-on-write,
+// with a copy that only ra holds. The copy is therefore not borrowed.
+func (ra *roaringArray64) replaceSharedContainer(i int, c *roaring.Bitmap) {
+	if ra.isBorrowed(i) {
+		ra.borrowed = false
+	}
+	ra.containers[i] = c
+	ra.needCopyOnWrite[i] = false
 }
 
 // cloneContainerAtIndex returns a copy of the container at index i. If the

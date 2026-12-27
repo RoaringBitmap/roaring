@@ -1,6 +1,8 @@
 package roaring64
 
 import (
+	"bytes"
+	"fmt"
 	"log"
 	"math/rand"
 	"strconv"
@@ -1918,6 +1920,7 @@ func TestClonesOfWrappedCOWBitmapAreIndependent(t *testing.T) {
 		{"SourceOfParOrSingleKey", func(rb *Bitmap) { ParOr(2, rb, NewBitmap()) }},
 		{"SourceOfFastOr", func(rb *Bitmap) { FastOr(newReceiver(true, 0), rb) }},
 		{"Flip", func(rb *Bitmap) { rb.Flip(0, 10) }},
+		{"RunOptimize", func(rb *Bitmap) { rb.RunOptimize(); rb.Add(5000) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			rb := newWrapped()
@@ -1966,4 +1969,207 @@ func TestCloneOfWrappedCOWBitmapCopiesLazily(t *testing.T) {
 	assert.LessOrEqual(t, testing.AllocsPerRun(10, func() { rb.Clone().Add(7) }), 15.0)
 	assert.Equal(t, want, rb.GetCardinality())
 	assert.False(t, rb.Contains(7))
+}
+
+// RunOptimize on a copy-on-write clone must not modify the 32-bit bitmaps that it
+// shares with other clones, which may be in use in other goroutines. Run with -race.
+func TestRunOptimizeOfCOWClones(t *testing.T) {
+	for _, innerCOW := range []bool{false, true} {
+		t.Run(fmt.Sprintf("innerCOW=%v", innerCOW), func(t *testing.T) {
+			newSource := func() *Bitmap {
+				rb := NewBitmap()
+				for key := uint64(0); key < 3; key++ {
+					b := roaring.NewBitmap()
+					b.SetCopyOnWrite(innerCOW)
+					for v := uint32(0); v < 65536; v += 2 { // a bitmap container that stays as it is
+						b.Add(v)
+					}
+					for v := uint32(1 << 16); v < 1<<16+60000; v++ { // becomes a run container
+						b.Add(v)
+					}
+					for v := uint32(2 << 16); v < 2<<16+5000; v += 5 { // an array container that stays as it is
+						b.Add(v)
+					}
+					rb.highlowcontainer.appendContainer(uint32(key), b, false)
+				}
+				rb.SetCopyOnWrite(true)
+				return rb
+			}
+			source := newSource()
+			want := newSource()
+			require.False(t, source.HasRunCompression())
+			clones := []*Bitmap{source.Clone(), source.Clone(), source.Clone(), source.Clone()}
+			var wg sync.WaitGroup
+			for i, clone := range clones {
+				wg.Add(1)
+				go func(i int, clone *Bitmap) {
+					defer wg.Done()
+					if i%2 == 0 {
+						clone.RunOptimize()
+					}
+					// A write to each container, including those that did not change.
+					for key := uint64(0); key < 3; key++ {
+						for _, low := range []uint64{1, 1<<16 + 60001, 2<<16 + 1} {
+							clone.Add(key<<32 | low)
+						}
+					}
+				}(i, clone)
+			}
+			wg.Wait()
+
+			require.NoError(t, source.Validate())
+			require.True(t, source.Equals(want))
+			require.False(t, source.HasRunCompression())
+			for i, clone := range clones {
+				require.NoError(t, clone.Validate())
+				require.Equal(t, want.GetCardinality()+9, clone.GetCardinality())
+				require.True(t, clone.Equals(clones[0]))
+				require.Equal(t, i%2 == 0, clone.HasRunCompression())
+			}
+
+			// The result is the same as without copy-on-write.
+			clone := source.Clone()
+			clone.RunOptimize()
+			want.RunOptimize()
+			got, err := clone.ToBytes()
+			require.NoError(t, err)
+			expected, err := want.ToBytes()
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+
+			// If there is nothing to optimize, the containers remain shared.
+			again := clone.Clone()
+			assert.Zero(t, testing.AllocsPerRun(10, again.RunOptimize))
+			for i := range again.highlowcontainer.containers {
+				require.Same(t, clone.highlowcontainer.containers[i], again.highlowcontainer.containers[i])
+				require.True(t, again.highlowcontainer.needCopyOnWrite[i])
+			}
+		})
+	}
+}
+
+// The caller can modify the 32-bit bitmap given to Roaring32AsRoaring64. The optimized
+// copy must not depend on it.
+func TestRunOptimizeOfCOWCloneOfBorrowedBitmap(t *testing.T) {
+	b := roaring.NewBitmap()
+	for v := uint32(0); v < 65536; v += 2 { // a bitmap container that stays as it is
+		b.Add(v)
+	}
+	for v := uint32(1 << 16); v < 1<<16+60000; v++ { // becomes a run container
+		b.Add(v)
+	}
+	rb := Roaring32AsRoaring64(b)
+	const containers = 64
+	for c := uint64(0); c < containers; c++ { // bitmap containers that stay as they are
+		for v := uint64(0); v < 65536; v += 2 {
+			rb.Add(1<<32 | c<<16 | v)
+		}
+	}
+	for v := uint64(0); v < 60000; v++ { // becomes a run container
+		rb.Add(1<<32 | containers<<16 | v)
+	}
+	rb.SetCopyOnWrite(true)
+	clone := rb.Clone()
+	want := rb.GetCardinality()
+	// Only the 32-bit bitmap with key 0 is borrowed: the containers of the other one
+	// are shared if they do not change.
+	assert.Less(t, testing.AllocsPerRun(5, func() { rb.Clone().RunOptimize() }), float64(containers))
+	clone.RunOptimize()
+	require.True(t, clone.HasRunCompression())
+	require.False(t, b.HasRunCompression())
+	b.Add(1)
+	b.Add(1<<16 + 60001)
+	require.Equal(t, want, clone.GetCardinality())
+	clone.Add(3)
+	require.False(t, b.Contains(3))
+	require.NoError(t, clone.Validate())
+}
+
+// Once a write has replaced the borrowed bitmap with a copy, the clones of the result
+// share the containers that RunOptimize does not change.
+func TestRunOptimizeAfterCopyOfBorrowedBitmap(t *testing.T) {
+	const containers = 64
+	for name, detach := range map[string]func(rb *Bitmap){
+		"Add":                        func(rb *Bitmap) { rb.Add(1) },
+		"CloneCopyOnWriteContainers": func(rb *Bitmap) { rb.CloneCopyOnWriteContainers() },
+		"RunOptimize":                func(rb *Bitmap) { rb.RunOptimize() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := roaring.NewBitmap()
+			for v := uint32(0); v < containers<<16; v += 2 { // bitmap containers that stay as they are
+				b.Add(v)
+			}
+			for v := uint32(containers << 16); v < containers<<16+60000; v++ { // becomes a run container
+				b.Add(v)
+			}
+			rb := Roaring32AsRoaring64(b)
+			rb.SetCopyOnWrite(true)
+			clone := rb.Clone()
+			detach(clone)
+			clone.AddRange((containers+1)<<16, (containers+1)<<16+10)
+			for v := uint64(0); v < 5000; v++ { // becomes a run container
+				clone.Add((containers+2)<<16 | v)
+			}
+			want := clone.GetCardinality()
+			assert.Less(t, testing.AllocsPerRun(5, func() { clone.Clone().RunOptimize() }), float64(containers))
+
+			// rb still holds b, so its clones do not share the containers of b.
+			other := rb.Clone()
+			other.RunOptimize()
+			cardinality := rb.GetCardinality()
+			b.Add(3)
+			b.Add(containers<<16 + 60001)
+			require.Equal(t, cardinality, other.GetCardinality())
+			require.Equal(t, want, clone.GetCardinality())
+			require.NoError(t, clone.Validate())
+			require.NoError(t, other.Validate())
+		})
+	}
+}
+
+// Once a wrapper has been emptied, it no longer holds the borrowed bitmap: the clones of
+// what it holds next share the containers that RunOptimize does not change.
+func TestRunOptimizeAfterEmptyingBorrowedBitmap(t *testing.T) {
+	const containers = 64
+	source := NewBitmap()
+	for v := uint64(0); v < containers<<16; v += 2 { // bitmap containers that stay as they are
+		source.Add(v)
+	}
+	for v := uint64(containers << 16); v < containers<<16+5000; v++ { // becomes a run container
+		source.Add(v)
+	}
+	serialized, err := source.ToBytes()
+	require.NoError(t, err)
+	for name, refill := range map[string]func(rb *Bitmap) error{
+		"Clear": func(rb *Bitmap) error {
+			rb.Clear()
+			rb.Or(source)
+			return nil
+		},
+		"And": func(rb *Bitmap) error {
+			rb.And(NewBitmap())
+			rb.Or(source)
+			return nil
+		},
+		"ReadFrom": func(rb *Bitmap) error {
+			_, err := rb.ReadFrom(bytes.NewReader(serialized))
+			return err
+		},
+		"UnmarshalBinary": func(rb *Bitmap) error { return rb.UnmarshalBinary(serialized) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := roaring.BitmapOf(1, 2, 3)
+			rb := Roaring32AsRoaring64(b)
+			require.NoError(t, refill(rb))
+			rb.SetCopyOnWrite(true)
+			assert.Less(t, testing.AllocsPerRun(5, func() { rb.Clone().RunOptimize() }), float64(containers))
+			clone := rb.Clone()
+			clone.RunOptimize()
+			clone.Add(1)
+			require.True(t, rb.Equals(source))
+			require.Equal(t, source.GetCardinality()+1, clone.GetCardinality())
+			require.NoError(t, clone.Validate())
+			require.True(t, b.Equals(roaring.BitmapOf(1, 2, 3)))
+		})
+	}
 }

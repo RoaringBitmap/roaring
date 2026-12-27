@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"slices"
 	"strconv"
 
 	"github.com/RoaringBitmap/roaring/v2/internal"
@@ -461,6 +462,47 @@ func (rb *Bitmap) XorFromBuffer(buf []byte) (int64, error) {
 // was modified since its last call.
 func (rb *Bitmap) RunOptimize() {
 	rb.highlowcontainer.runOptimize()
+}
+
+// runOptimizedCopy returns a copy of rb with the result of RunOptimize, or nil if
+// RunOptimize would not change any container. It does not modify rb. The copy shares
+// the containers that do not change if frozen is true (nobody modifies rb from then
+// on) or if they need copy-on-write.
+func (rb *Bitmap) runOptimizedCopy(frozen bool) *Bitmap {
+	ra := &rb.highlowcontainer
+	var answer *Bitmap
+	for i, c := range ra.containers {
+		optimized := c.toEfficientContainer()
+		if optimized == c {
+			continue
+		}
+		if answer == nil {
+			answer = &Bitmap{highlowcontainer: roaringArray{
+				keys:            slices.Clone(ra.keys),
+				containers:      make([]container, len(ra.containers)),
+				needCopyOnWrite: make([]bool, len(ra.containers)),
+				copyOnWrite:     ra.copyOnWrite,
+			}}
+		}
+		answer.highlowcontainer.containers[i] = optimized
+	}
+	if answer == nil {
+		return nil
+	}
+	// The containers that are still missing do not change.
+	sa := &answer.highlowcontainer
+	for i, c := range ra.containers {
+		if sa.containers[i] != nil {
+			continue
+		}
+		if frozen || ra.needCopyOnWrite[i] {
+			sa.containers[i] = c
+			sa.needCopyOnWrite[i] = true
+		} else {
+			sa.containers[i] = c.clone()
+		}
+	}
+	return answer
 }
 
 // HasRunCompression returns true if the bitmap benefits from run compression

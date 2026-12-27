@@ -179,6 +179,9 @@ func (rb *Bitmap) UnmarshalBinary(data []byte) error {
 // 128 KiB where a bitmap container takes 8 KiB. Calling RunOptimize again after such
 // modifications recovers that space. Consider calling it before serializing a bitmap that
 // was modified since its last call.
+//
+// RunOptimize does not modify the bitmaps that share containers with this one through
+// copy-on-write. To share the optimized containers, call it before Clone.
 func (rb *Bitmap) RunOptimize() {
 	rb.highlowcontainer.runOptimize()
 }
