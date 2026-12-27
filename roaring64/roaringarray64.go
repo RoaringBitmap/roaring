@@ -35,8 +35,7 @@ func (ra *roaringArray64) runOptimize() {
 		if !ra.needCopyOnWrite[i] {
 			c.RunOptimize()
 		} else if optimized := internal.RunOptimizeShared(c, !ra.isBorrowed(i)).(*roaring.Bitmap); optimized != c {
-			ra.containers[i] = optimized
-			ra.needCopyOnWrite[i] = false
+			ra.replaceSharedContainer(i, optimized)
 		}
 	}
 }
@@ -222,8 +221,7 @@ func (ra *roaringArray64) clone() *roaringArray64 {
 func (ra *roaringArray64) cloneCopyOnWriteContainers() {
 	for i, needCopyOnWrite := range ra.needCopyOnWrite {
 		if needCopyOnWrite {
-			ra.containers[i] = ra.cloneContainerAtIndex(i)
-			ra.needCopyOnWrite[i] = false
+			ra.replaceSharedContainer(i, ra.cloneContainerAtIndex(i))
 		}
 		// Even an unshared bucket may contain buffer-backed containers.
 		ra.containers[i].CloneCopyOnWriteContainers()
@@ -269,10 +267,19 @@ func (ra *roaringArray64) getContainerAtIndex(i int) *roaring.Bitmap {
 
 func (ra *roaringArray64) getWritableContainerAtIndex(i int) *roaring.Bitmap {
 	if ra.needCopyOnWrite[i] {
-		ra.containers[i] = ra.cloneContainerAtIndex(i)
-		ra.needCopyOnWrite[i] = false
+		ra.replaceSharedContainer(i, ra.cloneContainerAtIndex(i))
 	}
 	return ra.containers[i]
+}
+
+// replaceSharedContainer replaces the container at index i, which needs copy-on-write,
+// with a copy that only ra holds. The copy is therefore not borrowed.
+func (ra *roaringArray64) replaceSharedContainer(i int, c *roaring.Bitmap) {
+	if ra.isBorrowed(i) {
+		ra.borrowed = false
+	}
+	ra.containers[i] = c
+	ra.needCopyOnWrite[i] = false
 }
 
 // cloneContainerAtIndex returns a copy of the container at index i. If the

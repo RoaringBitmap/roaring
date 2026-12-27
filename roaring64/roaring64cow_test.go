@@ -2083,3 +2083,45 @@ func TestRunOptimizeOfCOWCloneOfBorrowedBitmap(t *testing.T) {
 	require.False(t, b.Contains(3))
 	require.NoError(t, clone.Validate())
 }
+
+// Once a write has replaced the borrowed bitmap with a copy, the clones of the result
+// share the containers that RunOptimize does not change.
+func TestRunOptimizeAfterCopyOfBorrowedBitmap(t *testing.T) {
+	const containers = 64
+	for name, detach := range map[string]func(rb *Bitmap){
+		"Add":                        func(rb *Bitmap) { rb.Add(1) },
+		"CloneCopyOnWriteContainers": func(rb *Bitmap) { rb.CloneCopyOnWriteContainers() },
+		"RunOptimize":                func(rb *Bitmap) { rb.RunOptimize() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := roaring.NewBitmap()
+			for v := uint32(0); v < containers<<16; v += 2 { // bitmap containers that stay as they are
+				b.Add(v)
+			}
+			for v := uint32(containers << 16); v < containers<<16+60000; v++ { // becomes a run container
+				b.Add(v)
+			}
+			rb := Roaring32AsRoaring64(b)
+			rb.SetCopyOnWrite(true)
+			clone := rb.Clone()
+			detach(clone)
+			clone.AddRange((containers+1)<<16, (containers+1)<<16+10)
+			for v := uint64(0); v < 5000; v++ { // becomes a run container
+				clone.Add((containers+2)<<16 | v)
+			}
+			want := clone.GetCardinality()
+			assert.Less(t, testing.AllocsPerRun(5, func() { clone.Clone().RunOptimize() }), float64(containers))
+
+			// rb still holds b, so its clones do not share the containers of b.
+			other := rb.Clone()
+			other.RunOptimize()
+			cardinality := rb.GetCardinality()
+			b.Add(3)
+			b.Add(containers<<16 + 60001)
+			require.Equal(t, cardinality, other.GetCardinality())
+			require.Equal(t, want, clone.GetCardinality())
+			require.NoError(t, clone.Validate())
+			require.NoError(t, other.Validate())
+		})
+	}
+}
