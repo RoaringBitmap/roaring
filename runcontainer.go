@@ -2163,13 +2163,13 @@ func (rc *runContainer16) iaddRange(firstOfRange, endx int) container {
 	if firstOfRange == endx {
 		return rc
 	}
-	addme := newRunContainer16TakeOwnership([]interval16{
-		{
-			start:  uint16(firstOfRange),
-			length: uint16(endx - 1 - firstOfRange),
-		},
-	})
-	*rc = *rc.union(addme)
+	before := len(rc.iv)
+	rc.addInterval(newInterval16Range(uint16(firstOfRange), uint16(endx-1)))
+	// After a merge, release arrays of at least 1 KiB if at most a quarter
+	// is still in use. Leave room for ordinary growth between merges.
+	if len(rc.iv) < before && cap(rc.iv) >= 256 && len(rc.iv)*4 <= cap(rc.iv) {
+		rc.iv = slices.Clone(rc.iv)
+	}
 	return rc.limitRuns()
 }
 
