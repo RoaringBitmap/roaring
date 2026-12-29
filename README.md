@@ -15,7 +15,7 @@ Roaring bitmaps are found to work well in many important applications:
 
 This library is used in production in several systems, and it is part of the [Awesome Go collection](https://awesome-go.com). See [Users](#users).
 
-There are also  [Java](https://github.com/RoaringBitmap/RoaringBitmap) and [C/C++](https://github.com/RoaringBitmap/CRoaring) versions.  The Java, C, C++ and Go version are binary compatible: e.g,  you can save bitmaps
+There are also  [Java](https://github.com/RoaringBitmap/RoaringBitmap), [C/C++](https://github.com/RoaringBitmap/CRoaring) and [JavaScript](https://github.com/RoaringBitmap/jsroaring) versions.  The Java, C, C++, JavaScript and Go versions are binary compatible: e.g,  you can save bitmaps
 from a Java program and load them back in Go, and vice versa. We have a [format specification](https://github.com/RoaringBitmap/RoaringFormatSpec).
 
 
